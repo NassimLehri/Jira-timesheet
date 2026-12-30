@@ -67,6 +67,8 @@ Avant d'écrire, l'application compare les deux formats et vérifie que les arch
 - Jira ne reçoit que des requêtes de lecture (GET) ; le classeur de congés n'est jamais modifié.
 - Les réglages (adresse de Jira, projet, période, dossier, lien et onglets des congés, exclusions, noms rapprochés de la grille) sont mémorisés
   dans votre profil : `%APPDATA%\timesheet-jira\config.json` sous Windows. Ils survivent aux mises à jour de l'application.
+- `config.json` est la mémoire interne de l'application (jeton chiffré, exclusions, choix faits dans la page). Il ne répète rien de ce qui
+  est dans `reglages.ini`.
 - `reglages.ini`, dans le même dossier, est fait pour être modifié à la main : connexion à Jira, projet, classeur de congés, onglet et codes,
   dossier des rapports. « Ouvrir le fichier de réglages » l'ouvre depuis la page, et `ouvrir-reglages.bat`
   d'un double-clic sous Windows. Seul ce qui y manque est demandé. Un jeton écrit dans ce

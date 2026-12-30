@@ -452,6 +452,44 @@ class Bout_en_bout(unittest.TestCase):
             a.oublier({})
             self.assertNotIn(url, ini.read_text("utf-8-sig") + config.read_text("utf-8"))
 
+    def test_aucun_reglage_en_double(self):
+        config, ini, url = self.racine / "config.json", self.racine / "reglages.ini", self.jira.url
+        faux = dict(disponible=lambda: True, chiffrer=lambda t, u: "chiffré:" + t[::-1], dechiffrer=lambda t, u: t[8:][::-1])
+        reglages_ = dict(projet="DEMO", lien_conges="https://e.sharepoint.com/a.xlsm", dossier_conges="Dossier X", chemin_conges="g.xlsx",
+                         prefixe_onglets="Equipe A", colonne_nom="C", ligne_nom="8", legende={"present": "1", "absent": "C rtt", "demi": "0,5"})
+        internes = dict(exclusions="compte_x", correspondances={"A": "B"}, lecture_conges="classeur_chemin", portee="equipe",
+                        droits={"DEMO": {"admin": True, "verifie": "2026-12-30T10:00:00"}})
+        with mock.patch.object(app, "CONFIG", config), mock.patch.object(app, "ANCIENNE_CONFIG", self.racine / "rien"), \
+                mock.patch.multiple(coffre, **faux):
+            # Un config.json d'une version antérieure répète tout : il est allégé sans rien perdre.
+            config.write_text(json.dumps({"url": url, "utilisateur": "", "jeton": faux["chiffrer"](demo.JETON, url), "compte": "a",
+                                          "onglets": ["Equipe A 2026"], **reglages_, **internes}), "utf-8")
+            attendu = {**reglages_, **internes, "url": url, "jeton": faux["chiffrer"](demo.JETON, url), "compte": "a"}
+            for _ in range(3):
+                a = app.Application()
+                a.initial({})
+                self.assertEqual({k: a.config[k] for k in attendu}, attendu)
+                a._retenir()
+                interne = json.loads(config.read_text("utf-8"))
+                self.assertFalse(set(interne) & (app.DANS_REGLAGES | {"onglets"}))
+                texte = config.read_text("utf-8")
+                for v in (url, "sharepoint", "Dossier X", "g.xlsx", "Equipe A", "C rtt"):
+                    self.assertNotIn(v, texte)
+                    self.assertEqual(ini.read_text("utf-8-sig").count(v), 1)
+            self.assertTrue(a.connexion({"url": url, "jeton": ""})["memorise"])
+            # Un autre Jira écrit à la main : le jeton et les droits de l'ancien ne le suivent pas.
+            ini.write_text(ini.read_text("utf-8-sig").replace(url, "https://autre.exemple.fr"), "utf-8-sig")
+            b = app.Application()
+            self.assertEqual((b.config["jeton"], b.config["droits"], b.config["exclusions"]), ("", {}, "compte_x"))
+            # Fichier abîmé puis corrigé : rien n'est perdu.
+            b._retenir(jeton="chiffré:x")
+            bon = ini.read_text("utf-8-sig")
+            ini.write_text("n'importe quoi", "utf-8")
+            app.Application()._retenir(annee="2027")
+            ini.write_text(bon, "utf-8-sig")
+            c = app.Application()
+            self.assertEqual((c.config["jeton"], c.config["projet"], c.config["lecture_conges"]), ("chiffré:x", "DEMO", "classeur_chemin"))
+
     def test_defauts_et_onglets_fixes(self):
         config, defaut = self.racine / "config.json", self.racine / "livre.ini"
         defaut.write_text("[jira]\nprojet = EQUIPE\n[conges]\nonglet = Equipe A\ncodes_absent = C rtt\n", "utf-8")

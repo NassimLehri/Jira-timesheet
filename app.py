@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rapport Timesheet Jira : application locale. Lancement : python app.py [--demo]"""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "18"
+VERSION = "19"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -35,7 +36,11 @@ VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
         "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "colonne_nom": "", "ligne_nom": "", "legende": {},
         # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
-        "compte": "", "droits": {}}
+        "compte": "", "droits": {},
+        # Empreintes de réglages de reglages.ini, pour voir s'ils y ont été changés à la main sans les recopier ici.
+        "empreintes": {}}
+# Réglages enregistrés dans reglages.ini : config.json ne les répète pas.
+DANS_REGLAGES = {c[2] for c in reglages.CHAMPS} & set(VIDE) | {"legende"}
 VALIDITE_DROITS = timedelta(days=30)
 TAILLE_MAX = 60 * 1024 * 1024
 ERREURS = (service.ErreurRapport, ErreurJira, ErreurConges, ValueError, OSError)
@@ -79,11 +84,22 @@ class Application:
 
     def _ecrire(self):
         CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG.write_text(json.dumps(self.config, ensure_ascii=False, indent=2), "utf-8")
+        interne = dict(self.config)
         if not self.alerte_reglages:  # un fichier que la personne est en train de corriger n'est pas écrasé
             ini = CONFIG.with_name(REGLAGES)
             reglages.ecrire(ini, {**self.config, **self.config["legende"]})
             self.date_reglages = ini.stat().st_mtime_ns
+            self.config["empreintes"] = self._empreintes(self.config)
+            interne = {k: v for k, v in self.config.items() if k not in DANS_REGLAGES}
+            if self.config["prefixe_onglets"] or self.config["onglets_fixes"]:
+                del interne["onglets"]  # les onglets se déduisent alors de reglages.ini
+        CONFIG.write_text(json.dumps(interne, ensure_ascii=False, indent=2), "utf-8")
+
+    @staticmethod
+    def _empreintes(config):
+        def empreinte(*cles):
+            return hashlib.sha256("\n".join(config[c] for c in cles).encode()).hexdigest()[:16]
+        return {"jira": empreinte("url", "utilisateur"), "lien": empreinte("lien_conges"), "chemin": empreinte("chemin_conges")}
 
     def _relire_reglages(self):
         """Reprend reglages.ini s'il a été modifié à la main ; le crée s'il manque."""
@@ -114,11 +130,12 @@ class Application:
         lu["onglets_fixes"] = self._liste(lu["onglets_fixes"])
         avant = dict(self.config)
         self.config.update(lu, legende=legende)
-        if (lu["url"], lu["utilisateur"]) != (avant["url"], avant["utilisateur"]):
+        connues, neuves = {**self._empreintes(avant), **avant["empreintes"]}, self._empreintes(self.config)
+        if neuves["jira"] != connues["jira"]:
             self.config.update(jeton="", compte="", droits={})
-        if lu["lien_conges"] and lu["lien_conges"] != avant["lien_conges"]:
+        if lu["lien_conges"] and neuves["lien"] != connues["lien"]:
             self.config["lecture_conges"] = self._lecture_sharepoint()
-        elif lu["chemin_conges"] and lu["chemin_conges"] != avant["chemin_conges"]:
+        elif lu["chemin_conges"] and neuves["chemin"] != connues["chemin"]:
             self.config["lecture_conges"] = "classeur_chemin"
         if jeton and not lu["url"]:
             self.alerte_reglages = "Le fichier de réglages contient un jeton mais pas l'adresse de Jira : complétez-la."
