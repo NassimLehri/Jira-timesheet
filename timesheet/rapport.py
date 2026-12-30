@@ -1,6 +1,6 @@
-"""Rendu HTML et Markdown, relecture des rapports existants et contrôle croisé.
+"""Rendu HTML, relecture des rapports existants et contrôle avant écriture.
 
-Les deux fichiers sont la seule source des archives : les sections déjà arrêtées
+Le fichier est la seule source des archives : les sections déjà arrêtées
 sont recopiées telles quelles, y compris celles des rapports produits par l'agent.
 """
 import re
@@ -36,15 +36,10 @@ class Semaine:
     lundi: object
     arret: datetime
     html: str
-    md: str
+    lignes: list = None  # (personne, clé, durée) calculées ; None si la section vient d'un rapport existant
 
 
 # --- Rendu d'une semaine -----------------------------------------------------
-
-def _md(texte):
-    texte = escape(str(texte), quote=False)
-    return re.sub(r"([\\\[\]|_*`])", r"\\\1", texte)
-
 
 def _statuts(ligne):
     return " ; ".join(f"{n} : {heures_minutes(s)}" for n, s in ligne.statuts)
@@ -56,7 +51,8 @@ def _transitions(ligne):
 
 def rendre_semaine(lundi, arret, lignes, notes, url):
     titre = titre_semaine(lundi, arret)
-    return Semaine(lundi, arret, _semaine_html(titre, lignes, notes, url), _semaine_md(titre, lignes, notes, url))
+    return Semaine(lundi, arret, _semaine_html(titre, lignes, notes, url),
+                   [(l.personne, l.ticket.cle, duree(l.mini, l.maxi)) for l in lignes])
 
 
 def _grouper(lignes, cle):
@@ -108,41 +104,19 @@ def _semaine_html(titre, lignes, notes, url):
     return "\n".join(out + ["</section>"])
 
 
-def _semaine_md(titre, lignes, notes, url):
-    out = [f"## {titre}", ""]
-    out += [f"- **{_md(a)} :** {_md(b)}" for a, b in notes] + [""]
-    if not lignes:
-        return "\n".join(out + ["Aucune attribution à afficher pour cette semaine."])
-    out += ["| Personne | Nom de l’Epic | Tickets associés (clé — temps ouvré écoulé, sprints et statuts) |", "|---|---|---|"]
-    for (personne, epic, version), ls in _grouper(lignes, lambda l: (l.personne, l.epic, l.version)).items():
-        cases = []
-        for l in ls:
-            t, img = l.ticket, _icone(l, url)
-            alertes = "".join(f" — ⚠ {_md(a)}" for a in l.alertes)
-            cases.append(
-                (f"![Icône Jira]({img}) " if img else "")
-                + f"{_md(t.type)} — {t.cle} ({_md(t.titre)}) — {_md(duree(l.mini, l.maxi))} "
-                f"(créé le {t.cree:%d/%m/%Y}, dernière mise à jour le {t.maj:%d/%m/%Y}) — "
-                f"Sprints : {_md(', '.join(t.sprints)) or 'aucun sprint renseigné dans Jira'} — "
-                f"Statuts sur la semaine : {_md(_statuts(l))} ; {_md(_transitions(l))}{alertes}")
-        nom_epic = (_md(epic) or "—") + (f"<br>Version souhaitée : {_md(version)}" if version else "")
-        out.append(f"| {_md(personne)} | {nom_epic} | {'<br>'.join(cases)} |")
-    return "\n".join(out)
-
-
 # --- Rapport complet ---------------------------------------------------------
 
-def rendre(projet, annee, mois, semaines, origine_html="", origine_md="", personne=""):
+def rendre(projet, annee, mois, semaines, origine="", personne=""):
     nom = f"{MOIS[mois - 1]} {annee}"
     sujet = f"{projet} — {personne}" if personne else projet
     e, semaines = escape, sorted(semaines, key=lambda s: s.lundi)
     corps = "\n".join(s.html for s in semaines)
     cles = re.findall(r'<a class="ticket-key"[^>]*>([^<]+)</a>', corps)
     metas = "\n".join(f'<div class="meta-item"><dt>{e(a)}</dt><dd>{e(b)}</dd></div>' for a, b in GENERAL)
-    if origine_html:
-        origine_html = ('<details class="origine"><summary>Notes d’origine des semaines reprises d’un rapport antérieur</summary>'
-                        f"{ORIGINE[0]}{origine_html}{ORIGINE[1]}</details>\n")
-    html = f"""<!doctype html>
+    if origine:
+        origine = ('<details class="origine"><summary>Notes d’origine des semaines reprises d’un rapport antérieur</summary>'
+                        f"{ORIGINE[0]}{origine}{ORIGINE[1]}</details>\n")
+    return f"""<!doctype html>
 {MARQUE}
 <html lang="fr">
 <head>
@@ -158,18 +132,11 @@ def rendre(projet, annee, mois, semaines, origine_html="", origine_md="", person
 <div class="filter-bar"><label class="filter-label" for="person-filter">Filtrer par personne<select class="filter-select" id="person-filter"><option value="">Toutes les personnes</option></select></label><label class="filter-label" for="week-filter">Filtrer par semaine<select class="filter-select" id="week-filter"><option value="">Toutes les semaines</option></select></label><button type="button" class="filter-reset" id="filter-reset">Réinitialiser</button><p class="filter-summary" id="filter-summary" aria-live="polite"></p></div>
 <dl class="metadata">{metas}</dl>
 {corps}
-{origine_html}<p class="footnote">Les durées affichées ne représentent pas des heures effectivement travaillées.</p><p class="footnote">Source : <a class="source-link" href="{nom_fichier(projet, annee, mois, personne)}.md">rapport Markdown</a>.</p></main>
+{origine}<p class="footnote">Les durées affichées ne représentent pas des heures effectivement travaillées.</p></main>
 <script>
 {(ICI / "rapport.js").read_text("utf-8")}</script>
 </body></html>
 """
-    md = [f"# Rapport mensuel des temps écoulés — {_md(sujet) if personne else projet} — {nom}", MARQUE, ""]
-    md += [f"- **{a} :** {b}" for a, b in GENERAL] + [""]
-    for s in semaines:
-        md += [s.md, ""]
-    if origine_md:
-        md += ["## Notes d’origine des semaines reprises d’un rapport antérieur", "", ORIGINE[0], origine_md, ORIGINE[1], ""]
-    return html, "\n".join(md)
 
 
 def nom_fichier(projet, annee, mois, personne=""):
@@ -197,31 +164,20 @@ def _titres(sections, lundis, annee):
     return res
 
 
-def relire(html, md, lundis):
-    """Sections existantes et notes d'origine : (semaines html, semaines md, origine html, origine md)."""
-    sh = [(unescape(re.search(r"<h2>(.*?)</h2>", s, re.S)[1]).strip(), s)
-          for s in re.findall(r'<section class="week".*?</section>', html, re.S)]
-    avant, *reste = re.split(r"(?m)^## ", md)
-    sm = [(s.split("\n", 1)[0].strip(), "## " + s.rstrip()) for s in reste if s.startswith("Semaine du")]
-    origines = []
-    for texte, legende in ((html, r'<dl class="metadata">.*?</dl>'), (md, None)):
-        if MARQUE in texte:
-            m = re.search(re.escape(ORIGINE[0]) + r"\n?(.*?)\n?" + re.escape(ORIGINE[1]), texte, re.S)
-            origines.append(m[1] if m else "")
-        elif legende:
-            m = re.search(legende, texte, re.S)
-            origines.append(m[0] if m else "")
-        else:
-            origines.append(avant.split("\n", 1)[-1].strip() if avant.startswith("# ") else avant.strip())
-    annee = lundis[0].year
-    return _titres(sh, lundis, annee), _titres(sm, lundis, annee), *origines
+def relire(html, lundis):
+    """Sections existantes et notes d'origine : ({lundi: (section, arrêt)}, origine)."""
+    sections = [(unescape(re.search(r"<h2>(.*?)</h2>", s, re.S)[1]).strip(), s)
+                for s in re.findall(r'<section class="week".*?</section>', html, re.S)]
+    if MARQUE in html:
+        m = re.search(re.escape(ORIGINE[0]) + r"\n?(.*?)\n?" + re.escape(ORIGINE[1]), html, re.S)
+        origine = m[1] if m else ""
+    else:
+        m = re.search(r'<dl class="metadata">.*?</dl>', html, re.S)
+        origine = m[0] if m else ""
+    return _titres(sections, lundis, lundis[0].year), origine
 
 
-# --- Contrôle croisé ---------------------------------------------------------
-
-def _nettoyer_md(t):
-    return unescape(re.sub(r"\\(.)", r"\1", t)).strip()
-
+# --- Contrôle avant écriture ---------------------------------------------------------
 
 def lignes_html(section):
     res = []
@@ -231,34 +187,20 @@ def lignes_html(section):
     return res
 
 
-def lignes_md(section):
-    res = []
-    for l in section.splitlines():
-        if not l.startswith("| ") or l.startswith("| Personne |"):
-            continue
-        cellules = re.split(r"(?<!\\)\|", l)[1:-1]
-        for t in cellules[2].split("<br>"):
-            m = re.search(r" — ([A-Z][A-Z0-9_]*-\d+) \(.*\) — (.+?) \(créé le \d", t)
-            if not m:
-                raise ValueError(f"Ligne Markdown illisible : {t[:120]}")
-            res.append((_nettoyer_md(cellules[0]), m[1], _nettoyer_md(m[2])))
-    return res
-
-
-def controler(html, md, lundis, intactes):
-    """Liste des écarts entre les deux formats et avec les archives (vide si tout va bien)."""
-    erreurs = []
-    sh, sm, *_ = relire(html, md, lundis)
-    if set(sh) != set(sm):
-        erreurs.append("Les deux formats n'ont pas les mêmes semaines.")
-    for l in set(sh) & set(sm):
-        a, b = lignes_html(sh[l][0]), lignes_md(sm[l][0])
-        if sorted(a) != sorted(b):
-            erreurs.append(f"Semaine du {l:%d/%m} : lignes différentes entre HTML et Markdown : "
-                           f"{sorted(set(a) ^ set(b))[:4]}")
-        if len({x[:2] for x in a}) != len(a):
-            erreurs.append(f"Semaine du {l:%d/%m} : ligne en double.")
-    for s in intactes:
-        if sh[s.lundi][0] != s.html or sm[s.lundi][0] != s.md:
-            erreurs.append(f"Semaine archivée du {s.lundi:%d/%m} modifiée.")
+def controler(html, lundis, semaines):
+    """Relit le rapport rendu : écarts avec les données calculées et avec les archives (vide si tout va bien)."""
+    erreurs, (relues, _) = [], relire(html, lundis)
+    if set(relues) != {s.lundi for s in semaines}:
+        erreurs.append("Les semaines du rapport ne sont pas celles attendues.")
+    for s in semaines:
+        section = relues.get(s.lundi, ("", None))[0]
+        lues = lignes_html(section)
+        if s.lignes is None:
+            if section != s.html:
+                erreurs.append(f"Semaine archivée du {s.lundi:%d/%m} modifiée.")
+        elif sorted(lues) != sorted(s.lignes):
+            erreurs.append(f"Semaine du {s.lundi:%d/%m} : le rapport ne correspond pas aux données calculées : "
+                           f"{sorted(set(lues) ^ set(s.lignes))[:4]}")
+        if len({x[:2] for x in lues}) != len(lues):
+            erreurs.append(f"Semaine du {s.lundi:%d/%m} : ligne en double.")
     return erreurs

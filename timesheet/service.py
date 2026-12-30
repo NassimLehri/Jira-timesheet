@@ -35,7 +35,8 @@ class Demande:
         self.dossier = Path(self.racine) / "Timesheet" / self.projet / f"{self.annee}-{self.mois:02d}"
         base = rapport.nom_fichier(self.projet, self.annee, self.mois, self.personne)
         # Un fichier distinct par portée : un rapport personnel ne remplace jamais celui de l'équipe.
-        self.html, self.md = self.dossier / f"{base}.html", self.dossier / f"{base}.md"
+        self.html = self.dossier / f"{base}.html"
+        self.ancien_md = self.dossier / f"{base}.md"  # produit par les versions antérieures
 
     @property
     def personne(self):
@@ -47,18 +48,18 @@ def etat_semaines(d, maintenant):
     lundis = lundis_du_mois(d.annee, d.mois)
     if debut(lundis[0]) > maintenant:
         raise ErreurRapport("Aucune semaine de ce mois n'a encore commencé.")
-    presents = [f.exists() for f in (d.html, d.md)]
-    if any(presents) and not all(presents):
-        raise ErreurRapport(f"Un seul des deux rapports existe dans {d.dossier}. Restaurez l'autre ou déplacez ce fichier.")
-    sh, sm, oh, om = {}, {}, "", ""
-    if all(presents):
+    if d.ancien_md.exists() and not d.html.exists():
+        raise ErreurRapport(f"Le rapport HTML manque dans {d.dossier}, alors que son ancienne version Markdown y est. "
+                            "Restaurez le HTML, ou déplacez le fichier .md pour repartir de zéro.")
+    sh, origine = {}, ""
+    if d.html.exists():
         try:
-            sh, sm, oh, om = rapport.relire(d.html.read_text("utf-8"), d.md.read_text("utf-8"), lundis)
+            sh, origine = rapport.relire(d.html.read_text("utf-8"), lundis)
         except (ValueError, UnicodeDecodeError) as e:
             raise ErreurRapport(f"Rapport existant illisible, rien n'a été modifié. {e}")
-        if set(sh) != set(sm):
-            raise ErreurRapport("Les rapports HTML et Markdown existants n'ont pas les mêmes semaines. "
-                                "Corrigez-les ou déplacez-les avant de continuer ; rien n'a été modifié.")
+        if not sh:
+            raise ErreurRapport("Aucune semaine n'a été reconnue dans le rapport existant. Corrigez-le ou déplacez-le "
+                                "avant de continuer ; rien n'a été modifié.")
     semaines = []
     for l in lundis:
         if debut(l) > maintenant:
@@ -77,7 +78,7 @@ def etat_semaines(d, maintenant):
                 s.update(action="conserver", detail="archivée" + (f", arrêtée au {instant_long(ancien)}" if ancien else
                                                                   " (instant d'arrêt illisible, conservée par prudence)"))
         semaines.append(s)
-    return {"semaines": semaines, "html": sh, "md": sm, "origine_html": oh, "origine_md": om}
+    return {"semaines": semaines, "html": sh, "origine": origine}
 
 
 def _notes(d, lundi, arret, maintenant, n, exclusions, complet, champs, ancien, motif):
@@ -150,8 +151,8 @@ def generer(d, client, maintenant, progres=lambda texte: None):
         l, motif = lundis[s["lundi"]], ""
         if s["action"] == "conserver":
             if s["lundi"] not in d.corrections:
-                (h, arret), (m, _) = existant["html"][l], existant["md"][l]
-                intactes.append(rapport.Semaine(l, arret, h, m))
+                section, arret = existant["html"][l]
+                intactes.append(rapport.Semaine(l, arret, section))
                 actions[l] = "conservée à l'identique"
                 continue
             precedent = existant["html"][l][1]
@@ -192,41 +193,37 @@ def generer(d, client, maintenant, progres=lambda texte: None):
         limites += [f"{semaine} — {t} : {x}" for t, x in notes if "⚠" in x or t == "Sans temps ouvré"]
         limites += [f"{semaine} — {x.ticket.cle} ({x.personne}) : {a}" for x in lignes for a in x.alertes]
 
-    progres("Contrôle des deux formats…")
+    progres("Contrôle du rapport…")
     # Les notes d'un rapport antérieur ne restent utiles que si l'une de ses semaines est conservée.
     garder = bool(intactes)
-    html, md = rapport.rendre(d.projet, d.annee, d.mois, intactes + nouvelles,
-                              existant["origine_html"] if garder else "", existant["origine_md"] if garder else "",
-                              d.personne)
-    erreurs = rapport.controler(html, md, list(lundis.values()), intactes)
+    html = rapport.rendre(d.projet, d.annee, d.mois, intactes + nouvelles, existant["origine"] if garder else "", d.personne)
+    erreurs = rapport.controler(html, list(lundis.values()), intactes + nouvelles)
     if erreurs:
         raise ErreurRapport("Contrôle en échec, aucun fichier écrit. " + " ".join(erreurs))
-    sauvegarde = _ecrire(d, html, md, maintenant)
-    controles = ["Personnes, semaines, clés et durées identiques en HTML et Markdown", "Aucune ligne en double"]
+    sauvegarde = _ecrire(d, html, maintenant)
+    controles = ["Rapport relu : personnes, semaines, clés et durées conformes aux calculs", "Aucune ligne en double"]
     if intactes:
         controles.append(f"{len(intactes)} semaine(s) archivée(s) inchangée(s) au caractère près")
     if complet and not any(t.tronque for t in tickets):
         controles.append(f"{len(bruts)} tickets lus, pagination et historiques complets")
-    return {"html": str(d.html.resolve()), "md": str(d.md.resolve()),
+    return {"html": str(d.html.resolve()),
             "sauvegarde": str(sauvegarde.resolve()) if sauvegarde else None,
             "semaines": [f"Semaine du {l.day} {MOIS[l.month - 1]} : {actions[l]}" for l in sorted(actions)],
             "limites": limites, "controles": controles}
 
 
-def _ecrire(d, html, md, maintenant):
+def _ecrire(d, html, maintenant):
     d.dossier.mkdir(parents=True, exist_ok=True)
     sauvegarde = None
     if d.html.exists():
         sauvegarde = d.dossier / "sauvegardes" / f"{maintenant:%Y%m%d-%H%M%S}"
         sauvegarde.mkdir(parents=True, exist_ok=True)
-        for f in (d.html, d.md):
-            shutil.copy2(f, sauvegarde / f.name)
-    temporaires = []
-    for f, contenu in ((d.html, html), (d.md, md)):
-        tmp = f.with_name(f.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8", newline="\n") as sortie:
-            sortie.write(contenu)
-        temporaires.append((tmp, f))
-    for tmp, f in temporaires:
-        os.replace(tmp, f)
+        shutil.copy2(d.html, sauvegarde / d.html.name)
+    tmp = d.html.with_name(d.html.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as sortie:
+        sortie.write(html)
+    os.replace(tmp, d.html)
+    if sauvegarde and d.ancien_md.exists():
+        # Il ne serait plus à jour : rangé avec la version précédente, pas supprimé.
+        shutil.move(str(d.ancien_md), str(sauvegarde / d.ancien_md.name))
     return sauvegarde

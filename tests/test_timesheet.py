@@ -4,6 +4,7 @@ import re
 import sys
 import tempfile
 import unittest
+from html import unescape
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -300,7 +301,7 @@ class Bout_en_bout(unittest.TestCase):
         return service.generer(self.d, self.jira, maintenant)
 
     def lignes(self, lundi=L):
-        sh, *_ = rapport.relire(self.d.html.read_text("utf-8"), self.d.md.read_text("utf-8"), lundis_du_mois(2026, 12))
+        sh, *_ = rapport.relire(self.d.html.read_text("utf-8"), lundis_du_mois(2026, 12))
         return {(p, c): h for p, c, h in rapport.lignes_html(sh[lundi][0])}
 
     def test_durees(self):
@@ -312,7 +313,7 @@ class Bout_en_bout(unittest.TestCase):
             ("Bruno PETIT", "DEMO-12"): "entre 16 h et 17 h",  # rouvert le jeudi à 10:00, demi-journée indéterminée
             ("Chloé DURAND", "DEMO-13"): "35 h",
         })
-        md = self.d.md.read_text("utf-8")
+        md = unescape(self.d.html.read_text("utf-8"))
         self.assertIn("Version souhaitée : Version 2.4", md)
         self.assertIn("Chloé DURAND : absent(e) de la grille", md)
 
@@ -323,9 +324,8 @@ class Bout_en_bout(unittest.TestCase):
         self.generer(DT(2026, 12, 14, 8), compte=self.jira.moi())
         self.assertEqual(self.d.html.name, "rapport-demo-decembre-2026-alice-martin.html")
         self.assertEqual(self.lignes(), {k: v for k, v in toutes.items() if k[0] == "Alice MARTIN"})
-        for f in (self.d.html, self.d.md):
-            self.assertNotIn("Bruno", f.read_text("utf-8"))
-            self.assertNotIn("Chloé", f.read_text("utf-8"))
+        self.assertNotIn("Bruno", self.d.html.read_text("utf-8"))
+        self.assertNotIn("Chloé", self.d.html.read_text("utf-8"))
         self.assertEqual(equipe.read_bytes(), contenu)
 
     def test_portee_par_defaut(self):
@@ -348,22 +348,21 @@ class Bout_en_bout(unittest.TestCase):
 
     def test_cycle_de_vie(self):
         self.generer(DT(2026, 12, 9, 12))
-        self.assertIn("arrêtée au 9 décembre à 12:00", self.d.md.read_text("utf-8"))
+        self.assertIn("arrêtée au 9 décembre à 12:00", unescape(self.d.html.read_text("utf-8")))
         r = self.generer(DT(2026, 12, 14, 12))
         self.assertIn("Semaine du 7 décembre : actualisée", r["semaines"])
-        avant = [f.read_text("utf-8") for f in (self.d.html, self.d.md)]
+        avant = self.d.html.read_text("utf-8")
         r = self.generer(DT(2026, 12, 21, 12))
         self.assertIn("Semaine du 7 décembre : conservée à l'identique", r["semaines"])
         lundis = lundis_du_mois(2026, 12)
-        apres = [f.read_text("utf-8") for f in (self.d.html, self.d.md)]
-        for i in (0, 1):
-            self.assertEqual(rapport.relire(*avant, lundis)[i][L], rapport.relire(*apres, lundis)[i][L])
+        apres = self.d.html.read_text("utf-8")
+        self.assertEqual(rapport.relire(avant, lundis)[0][L], rapport.relire(apres, lundis)[0][L])
         self.generer(DT(2026, 12, 21, 13), corrections={"2026-12-07": ""})
-        md = self.d.md.read_text("utf-8")
+        md = unescape(self.d.html.read_text("utf-8"))
         self.assertIn("recalculée à la demande ; remplace la version arrêtée au 13 décembre à 23:59.", md)
         self.assertNotIn("Motif :", md)
         self.generer(DT(2026, 12, 21, 13), corrections={"2026-12-07": "congé oublié"})
-        self.assertIn("Motif : congé oublié", self.d.md.read_text("utf-8"))
+        self.assertIn("Motif : congé oublié", unescape(self.d.html.read_text("utf-8")))
 
     def test_fichier_incoherent_preserve(self):
         self.generer(DT(2026, 12, 14, 8))
@@ -373,11 +372,33 @@ class Bout_en_bout(unittest.TestCase):
             self.generer(DT(2026, 12, 15, 8))
         self.assertEqual(self.d.html.read_bytes(), contenu)
 
+    def test_html_seul(self):
+        self.generer(DT(2026, 12, 14, 8))
+        self.assertEqual([f.name for f in self.d.dossier.iterdir()], [self.d.html.name])
+        self.assertNotIn("Markdown", self.d.html.read_text("utf-8"))
+        # Dossier d'une version antérieure : l'ancien Markdown est rangé avec la sauvegarde.
+        self.d.ancien_md.write_text("ancien", "utf-8")
+        r = self.generer(DT(2026, 12, 21, 12))
+        self.assertFalse(self.d.ancien_md.exists())
+        self.assertEqual((Path(r["sauvegarde"]) / self.d.ancien_md.name).read_text("utf-8"), "ancien")
+        self.d.ancien_md.write_text("ancien", "utf-8")
+        self.d.html.unlink()
+        with self.assertRaisesRegex(service.ErreurRapport, "HTML manque"):
+            self.generer(DT(2026, 12, 21, 12))
+
+    def test_controle_avant_ecriture(self):
+        vrai = rapport._semaine_html
+        for avant, apres in (("16 h</td>", "17 h</td>"), ("DEMO-13</a>", "DEMO-99</a>")):
+            with mock.patch.object(rapport, "_semaine_html", lambda *a: vrai(*a).replace(avant, apres, 1)):
+                with self.assertRaisesRegex(service.ErreurRapport, "ne correspond pas"):
+                    self.generer(DT(2026, 12, 14, 8))
+        self.assertFalse(self.d.dossier.exists())
+
     def test_sans_conges(self):
         with self.assertRaises(service.ErreurRapport):
             self.generer(DT(2026, 12, 14, 8), presences=None)
         self.generer(DT(2026, 12, 14, 8), presences=None, motif_sans_conges="SharePoint fermé")
-        self.assertIn("Non vérifiés (SharePoint fermé)", self.d.md.read_text("utf-8"))
+        self.assertIn("Non vérifiés (SharePoint fermé)", unescape(self.d.html.read_text("utf-8")))
 
     def test_memorisation(self):
         config = self.racine / "profil" / "config.json"

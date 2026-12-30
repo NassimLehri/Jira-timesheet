@@ -24,7 +24,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "19"
+VERSION = "20"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -439,9 +439,8 @@ class Application:
             self.travail = {"etat": "encours", "message": texte}
         try:
             res = service.generer(d, client, maintenant(), progres)
-            for f in (d.html, d.md):
-                self.fichiers[f.name] = f
-            self.travail = {"etat": "fini", "resultat": {**res, "nom_html": d.html.name, "nom_md": d.md.name}}
+            self.fichiers[d.html.name] = d.html
+            self.travail = {"etat": "fini", "resultat": {**res, "nom_html": d.html.name}}
         except ERREURS as e:
             self.travail = {"etat": "erreur", "message": str(e)}
         except Exception as e:  # le fil ne doit pas mourir en silence

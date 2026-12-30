@@ -1,7 +1,7 @@
 # Rapport Timesheet Jira
 
 Application locale qui reprend l'agent « Rapport mensuel Timesheet » et la skill `live-rapport-timesheet` : elle lit Jira,
-déduit les congés confirmés et crée ou complète les rapports mensuels HTML et Markdown. Aucune IA n'intervient dans les calculs.
+déduit les congés confirmés et crée ou complète les rapports mensuels HTML. Aucune IA n'intervient dans les calculs.
 
 ## Démarrer
 
@@ -59,8 +59,9 @@ d'Excel, puis la racine de la bibliothèque. En cas d'échec, elle passe seule p
 | Demi-journée | Moitiés 09:00–13:00 et 13:00–17:00. Si la moitié absente change le résultat, une fourchette est affichée |
 | Doute | Code inconnu, case vide, personne absente de la grille, historique incohérent : signalé, jamais deviné |
 
-Avant d'écrire, l'application compare les deux formats et vérifie que les archives sont identiques. En cas d'écart, rien n'est
-écrit. La version précédente est copiée dans `sauvegardes/`.
+Avant d'écrire, l'application relit le rapport, le compare aux données calculées et vérifie que les archives sont identiques. En cas d'écart, rien n'est
+écrit. La version précédente est copiée dans `sauvegardes/`. Un
+rapport Markdown d'une version antérieure y est déplacé.
 
 ## Confidentialité
 

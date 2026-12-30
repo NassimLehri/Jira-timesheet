@@ -436,10 +436,9 @@ $('generer').addEventListener('click', ev => pendant(ev.target, 'm-generer', asy
   }
   if (t.etat === 'erreur') throw new Error(t.message);
   const r = t.resultat, liens = el('div', null, {className: 'liens'});
-  liens.append(el('a', 'Ouvrir le rapport HTML', {href: '/rapport/' + r.nom_html, target: '_blank'}),
-               el('a', 'Voir le Markdown', {href: '/rapport/' + r.nom_md, target: '_blank'}));
+  liens.append(el('a', 'Ouvrir le rapport', {href: '/rapport/' + r.nom_html, target: '_blank'}));
   message('m-generer', 'Rapport généré et contrôlé.');
-  $('resultat').append(liens, ...liste('Fichiers', [r.html, r.md, ...(r.sauvegarde ? ['Version précédente : ' + r.sauvegarde] : [])]),
+  $('resultat').append(liens, ...liste('Fichiers', [r.html, ...(r.sauvegarde ? ['Version précédente : ' + r.sauvegarde] : [])]),
     ...liste('Semaines', r.semaines), ...liste('Contrôles réussis', r.controles),
     ...liste('Limites à signaler', r.limites.length ? r.limites : ['Aucune détectée.']));
   $('semaines').replaceChildren(); $('zone-generer').hidden = true;
