@@ -24,7 +24,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "23"
+VERSION = "24"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -32,7 +32,7 @@ ANCIENNE_CONFIG = ICI / "config.json"
 DEPART = ICI / "reglages.ini"  # facultatif, livré avec l'application : intégré au premier lancement, puis supprimé
 REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
-        "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {},
+        "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {}, "equipes": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
         "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "colonne_nom": "", "ligne_nom": "", "legende": {},
         # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
@@ -60,7 +60,6 @@ class Application:
         self.assignes = None, {}
         self.lus = self.presences_lues = None  # dernière lecture pour « Ma semaine »
         self.verrou_semaine = threading.Lock()
-        self.equipe_connue = None, {}  # personnes dont un administrateur peut voir la semaine
         self.travail = {"etat": "repos"}
         self.verrou = threading.Lock()
         self.config = dict(VIDE)
@@ -256,7 +255,7 @@ class Application:
         ident = min(compte["ids"])
         meme = (client.url, ident) == (self.config["url"], self.config["compte"])
         self._retenir(url=client.url, utilisateur=utilisateur, jeton=coffre_ok, compte=ident,
-                      droits=self.config["droits"] if meme else {})
+                      droits=self.config["droits"] if meme else {}, equipes=self.config["equipes"] if meme else {})
         return {"nom": compte["nom"], "memorise": bool(coffre_ok), "alerte": alerte}
 
     def oublier(self, _):
@@ -474,31 +473,41 @@ class Application:
         return projet, lundi, ici
 
     def _retenir_equipe(self, projet, personnes):
-        """Complète la liste connue pour ce projet et la renvoie."""
-        cle = self.jira, projet
-        connues = self.equipe_connue[1] if self.equipe_connue[0] == cle else {}
-        self.equipe_connue = cle, {**connues, **personnes}
-        return self.equipe_connue[1]
+        """Complète la liste mémorisée pour ce projet et la renvoie : {identifiant: nom}."""
+        connues = self.config["equipes"].get(projet) or {}
+        toutes = {**connues, **personnes}
+        if toutes != connues:
+            self._retenir(equipes={**self.config["equipes"], projet: toutes})
+        return toutes
 
     def equipe(self, q):
         """Personnes dont un administrateur du projet peut voir la semaine, avec leur situation dans le rapport d'équipe."""
         projet, lundi, _ = self._semaine_demandee(q)
         self._exiger_admin(projet, "La semaine d'une autre personne est réservée")
+        souci = ""
         if not q.get("connues"):
             # Lecture légère, sans historique ; la semaine d'une personne complète la liste avec les anciens assignés.
-            tickets, _ = self.jira.chercher(
-                f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{debut(lundi) - calcul.FENETRE:%Y-%m-%d %H:%M}" '
-                "ORDER BY key ASC", ["assignee"], lot=500)
+            try:
+                tickets, _ = self.jira.chercher(
+                    f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{debut(lundi) - calcul.FENETRE:%Y-%m-%d %H:%M}" '
+                    "ORDER BY key ASC", ["assignee"], lot=500)
+            except ErreurJira as e:
+                if not self._retenir_equipe(projet, {}):
+                    raise
+                tickets, souci = [], str(e)  # la liste mémorisée reste utilisable
             qui = [t["fields"].get("assignee") or {} for t in tickets]
             self._retenir_equipe(projet, {i: a.get("displayName") or i for a in qui if (i := a.get("key") or a.get("name"))
                                           and i not in self.compte["ids"]})
         regles, res = calcul.Exclusions(q.get("exclusions", "")), []
-        gens = self._retenir_equipe(projet, {})
+        gens = {i: n for i, n in self._retenir_equipe(projet, {}).items() if i not in self.compte["ids"]}
+        gens[min(self.compte["ids"])] = self.compte["nom"]
         noms = [normaliser(n) for n in gens.values()]
         for i, n in sorted(gens.items(), key=lambda x: normaliser(x[1])):
-            limite = regles.limite(calcul.Segment(debut(lundi), calcul.FIN, i, n))
-            res.append({"id": i, "nom": n if noms.count(normaliser(n)) == 1 else f"{n} ({i})", "exclu": limite <= debut(lundi)})
-        return {"personnes": res}
+            unique, limite = noms.count(normaliser(n)) == 1, regles.limite(calcul.Segment(debut(lundi), calcul.FIN, i, n))
+            res.append({"id": i, "nom": n if unique else f"{n} ({i})", "regle": n if unique else i, "alias": [i, n],
+                        "moi": i in self.compte["ids"], "exclu": limite <= debut(lundi),
+                        "depart": f"{limite:%d/%m/%Y}" if debut(lundi) < limite < calcul.FIN else ""})
+        return {"personnes": res, "souci": souci}
 
     def _presences_semaine(self, q, lundi):
         if not self.classeur or q.get("sans_conges"):

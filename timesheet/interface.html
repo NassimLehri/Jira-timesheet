@@ -21,6 +21,7 @@ nav .point{display:inline-block;margin-left:8px;padding:0 7px;border-radius:9px;
 .barre{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .barre .titre{font-size:1.6rem;line-height:1.2;font-weight:600;margin:0 10px;color:var(--ink)}
 .barre .fin{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px}
+.noms{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:0 18px}.noms small{color:var(--muted)}
 .qui{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;font-weight:600}.qui .aide{margin:0}.qui select{width:auto;min-width:260px;max-width:100%;margin:0}
 .pas{padding:7px 13px;font-size:1.15rem;line-height:1.2}
 .phrase{font-size:1.08rem;margin:14px 0 18px;max-width:72ch}
@@ -110,9 +111,14 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="actions" id="zone-droits" style="margin-top:8px" hidden><button type="button" id="reverifier">Revérifier mon profil</button></div></fieldset>
 </section>
 
-<section id="zone-exclusions" hidden><h2>Exclusions</h2>
+<section id="zone-exclusions" hidden><h2>Personnes du rapport</h2>
+<div class="msg" id="m-equipe" role="status"></div>
+<div id="zone-noms" hidden><div class="noms" id="noms"></div>
+<div class="actions"><button type="button" id="noms-tous">Tout cocher</button><button type="button" id="noms-aucun">Tout décocher</button></div>
+<p class="aide">Décochez les personnes et les comptes techniques à laisser de côté. Votre choix est mémorisé. Les semaines déjà archivées ne changent pas.</p></div>
+<details><summary>Ajouter un nom absent de la liste, ou une date de départ</summary>
 <label class="champ">Comptes et personnes à exclure, un par ligne<textarea id="exclusions" placeholder="compte_technique"></textarea></label>
-<p class="aide">Pour un départ confirmé, ajoutez la date après un point-virgule : <code>Prénom NOM ; 2026-07-15</code>. Cette liste est mémorisée sur ce poste.</p>
+<p class="aide">Pour un départ confirmé, ajoutez la date après un point-virgule : <code>Prénom NOM ; 2026-07-15</code>.</p></details>
 </section>
 
 <section><h2>Semaines et génération</h2>
@@ -316,16 +322,69 @@ async function chargerEquipe(connues = false) {
   $('s-noms').hidden = true;
   if (!couverte) $('s-etat-qui').textContent = 'Lecture des noms dans Jira…';
   try {
+    if (!couverte) {  // les noms déjà vus d'abord, puis ceux de Jira
+      const m = await api('equipe', {projet, exclusions, lundi, connues: true}), vus = m.personnes.filter(g => !g.moi);
+      if (n !== demandeEquipe) return;
+      if (vus.length) { remplirEquipe(vus); $('s-etat-qui').textContent = 'Recherche de nouveaux noms…'; }
+    }
     const r = await api('equipe', {projet, exclusions, lundi, connues: couverte});
     if (n !== demandeEquipe) return;
-    if (!couverte) equipeLue = {projet, exclusions, lundi};
-    remplirEquipe(r.personnes);
-    $('s-etat-qui').textContent = r.personnes.length ? '' : `Aucune autre personne n’a de ticket récent dans le projet ${projet}.`;
-    $('s-noms').hidden = !!r.personnes.length;
+    if (!couverte && !r.souci) equipeLue = {projet, exclusions, lundi};
+    const autres = r.personnes.filter(g => !g.moi);
+    remplirEquipe(autres);
+    $('s-etat-qui').textContent = r.souci ? 'Noms mémorisés, non actualisés. ' + r.souci : autres.length ? '' : `Aucune autre personne n’a de ticket récent dans le projet ${projet}.`;
+    $('s-noms').hidden = !r.souci && !!autres.length;
   } catch (e) { if (n === demandeEquipe) { $('s-etat-qui').textContent = 'Noms indisponibles. ' + e.message; $('s-noms').hidden = false; } }
   if (n === demandeEquipe) equipeEnLecture = '';
 }
 $('s-noms').addEventListener('click', () => { equipeLue = {}; chargerEquipe(); });
+
+// --- Personnes du rapport d'équipe : décocher un nom l'ajoute aux exclusions.
+const normaliser = t => (t.normalize('NFKD').replace(/[^\x00-\x7f]/g, '').toLowerCase().match(/[a-z0-9_]+/g) || []).join(' ');
+let gensRapport = [], demandeNoms = 0;
+async function chargerNoms() {
+  const n = ++demandeNoms, mois = $('mois').value, annee = $('annee').value;
+  $('zone-noms').hidden = true; message('m-equipe', '');
+  if (portee() !== 'equipe') return;
+  if (!connecte) return message('m-equipe', 'Connectez-vous à Jira pour voir les noms.', 'alerte');
+  if (!$('projet').value || !mois || !/^\d{4}$/.test(annee)) return message('m-equipe', 'Indiquez le mois et l’année pour voir les noms.', 'alerte');
+  message('m-equipe', 'Lecture des noms dans Jira…');
+  // Premier lundi du mois, ou semaine en cours si le mois n'a pas commencé.
+  const premier = new Date(+annee, mois - 1, 1, 12); premier.setDate(1 + (8 - premier.getDay()) % 7);
+  const debutMois = [isoLocal(premier), lundiDe(new Date())].sort()[0];
+  try {
+    const r = await api('equipe', {projet: $('projet').value, exclusions: $('exclusions').value, lundi: debutMois});
+    if (n !== demandeNoms) return;
+    gensRapport = r.personnes; dessinerNoms();
+    if (r.souci) message('m-equipe', 'Noms mémorisés, non actualisés. ' + r.souci, 'alerte');
+  } catch (e) { if (n === demandeNoms) message('m-equipe', 'Les noms n’ont pas pu être lus. ' + e.message, 'erreur'); }
+}
+function dessinerNoms() {
+  $('zone-noms').hidden = false;
+  $('noms').replaceChildren(...gensRapport.map(g => {
+    const l = el('label', null, {className: 'choix'}), c = el('input', null, {type: 'checkbox', checked: !g.exclu}), nom = el('span', g.nom + (g.moi ? ' (moi)' : ''));
+    if (g.depart) nom.append(el('br'), el('small', `jusqu’au ${g.depart} exclu`));
+    c.addEventListener('change', () => cocher([g], c.checked));
+    l.append(c, nom);
+    return l;
+  }));
+  compterNoms();
+}
+function compterNoms() {
+  const n = gensRapport.filter(g => !g.exclu).length;
+  message('m-equipe', gensRapport.length > 1 ? `${n} sur ${gensRapport.length} ${n > 1 ? 'personnes incluses' : 'personne incluse'} dans le rapport.` : 'Aucune autre personne n’a de ticket récent dans ce projet pour cette période.', n && gensRapport.length > 1 ? '' : 'alerte');
+}
+function cocher(gens, inclure) {
+  const noms = new Set(gens.flatMap(g => g.alias.map(normaliser)));
+  const lignes = $('exclusions').value.split('\n').filter(x => x.trim() && !noms.has(normaliser(x.split(';')[0])));
+  gens.forEach(g => { g.exclu = !inclure; g.depart = ''; if (!inclure) lignes.push(g.regle); });
+  $('exclusions').value = lignes.join('\n');
+  $('zone-generer').hidden = true; $('semaines').replaceChildren();
+  dessinerNoms();
+}
+$('noms-tous').addEventListener('click', () => cocher(gensRapport.filter(g => g.exclu), true));
+$('noms-aucun').addEventListener('click', () => cocher(gensRapport.filter(g => !g.exclu), false));
+['exclusions', 'mois', 'annee'].forEach(id => $(id).addEventListener('change', () => chargerNoms()));
 $('s-qui').addEventListener('change', () => { personne = $('s-qui').value; chargerSemaine(); });
 async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = false, discret = false) {
   lundi = cible;
@@ -671,6 +730,7 @@ const portee = () => document.querySelector('[name=portee]:checked').value;
 function afficherPortee() {
   $('zone-exclusions').hidden = portee() !== 'equipe';
   $('zone-generer').hidden = true; $('semaines').replaceChildren();
+  chargerNoms();
 }
 let porteeVoulue = 'moi', demandeDroits = 0;
 function choisirPortee(admin, verifie = '') {
@@ -708,6 +768,7 @@ $('analyser').addEventListener('click', ev => pendant(ev.target, 'm-generer', as
   $('zone-generer').hidden = $('zone-motif').hidden = true; $('motif').value = ''; $('semaines').replaceChildren(); $('resultat').replaceChildren(); message('m-generer', '');
   const q = demande();
   if (!q.projet || !q.mois || !q.annee) throw new Error('Indiquez le projet, le mois et l’année.');
+  if (q.portee === 'equipe' && gensRapport.length && gensRapport.every(g => g.exclu)) throw new Error('Cochez au moins une personne à inclure dans le rapport.');
   const r = await api('semaines', q);
   $('semaines').append(el('p', `${r.projet} : ${r.dossier}`, {className: 'aide'}), ...r.semaines.map(s => {
     const bloc = el('div', null, {className: 'semaine'});

@@ -406,8 +406,14 @@ class Bout_en_bout(unittest.TestCase):
         a.classeur = Classeur(demo.classeur(demo.grille_demo(L), "Equipe 2026"), "g.xlsx")
         q = {"projet": "DEMO", "lundi": "2026-12-07", "exclusions": "compte_auto", "legende": {"present": "1", "absent": "C a", "demi": "0,5"}}
         with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 8)):
-            self.assertEqual([(p["nom"], p["exclu"]) for p in a.equipe({**q, "exclusions": "compte_auto\nbruno petit ; 2026-12-09"})["personnes"]],
-                             [("Bruno PETIT", False), ("Chloé DURAND", False), ("compte_auto", True)])
+            self.assertEqual([(p["nom"], p["moi"], p["exclu"], p["depart"]) for p in a.equipe({**q, "exclusions": "compte_auto\nbruno petit ; 2026-12-09"})["personnes"]],
+                             [("Alice MARTIN", True, False, ""), ("Bruno PETIT", False, False, "09/12/2026"),
+                              ("Chloé DURAND", False, False, ""), ("compte_auto", False, True, "")])
+            # Les noms sont mémorisés : une panne de Jira ne vide pas la liste, un autre compte ne la reçoit pas.
+            self.assertEqual(a.config["equipes"]["DEMO"], {"b": "Bruno PETIT", "c": "Chloé DURAND", "svc": "compte_auto"})
+            with mock.patch.object(self.jira.__class__, "chercher", side_effect=ErreurJira("panne")):
+                r = a.equipe(q)
+                self.assertEqual((len(r["personnes"]), r["souci"]), (4, "panne"))
             moi = a.semaine(q)
             self.assertEqual((moi["autre"], a.lus["tout"]), ("", False))
             r = a.semaine({**q, "personne": "b"})

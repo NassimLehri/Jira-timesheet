@@ -22,7 +22,8 @@ C'est l'écran d'accueil une fois Jira et le projet réglés. Il montre, jour pa
 
 Les flèches changent de semaine. Un clic sur une ligne montre les changements de statut. « Copier ma semaine » copie un résumé en texte.
 Un administrateur du projet dans Jira y choisit aussi une autre personne de l'équipe ; les autres ne voient que leur
-semaine. La liste contient les personnes ayant des tickets récents dans le projet.
+semaine. La liste contient les personnes ayant des tickets récents dans le projet et celles déjà vues,
+mémorisées sur le poste de l'administrateur : elle reste disponible si Jira ne répond pas.
 Rien n'est écrit : cet écran ne crée ni ne modifie aucun rapport. Il décrit l'état des tickets dans Jira, pas les heures travaillées.
 L'écran se relit seul quand on y revient, après la génération d'un rapport, puis toutes les cinq minutes tant qu'il est visible ;
 « Relire Jira » le fait tout de suite. Si Jira ne répond pas, la dernière lecture reste affichée avec un avertissement.
@@ -38,7 +39,8 @@ L'écran se relit seul quand on y revient, après la génération d'un rapport, 
    celui de l'équipe.
 3. **Congés** : collez le lien SharePoint du classeur (ou choisissez un fichier du poste), sélectionnez les onglets.
    L'application cherche chaque personne Jira dans la grille et ne vous interroge que sur celles qu'elle ne retrouve pas.
-4. **Exclusions** : comptes techniques et personnes parties (rapport d'équipe seulement).
+4. **Personnes du rapport** (« Toute l'équipe » seulement) : décochez les personnes et comptes techniques à laisser de côté. Une date de
+   départ se saisit dans la zone de texte dépliable. La liste vient des tickets récents ; un nom absent peut y être ajouté à la main.
 5. **Semaines** : vérifiez ce qui sera ajouté, actualisé ou conservé, puis générez.
 
 ### Lire le classeur dans SharePoint
@@ -82,7 +84,7 @@ Un rapport Markdown d'une version antérieure y est déplacé.
 - Jira ne reçoit que des requêtes de lecture (GET) ; le classeur de congés n'est jamais modifié.
 - Les réglages (adresse de Jira, projet, période, dossier, lien et onglets des congés, exclusions, noms rapprochés de la grille) sont mémorisés
   dans votre profil : `%APPDATA%\timesheet-jira\config.json` sous Windows. Ils survivent aux mises à jour de l'application.
-- `config.json` est la mémoire interne de l'application (jeton chiffré, exclusions, choix faits dans la page). Il ne répète rien de ce qui
+- `config.json` est la mémoire interne de l'application (jeton chiffré, exclusions, noms de l'équipe déjà vus par un administrateur, choix faits dans la page). Il ne répète rien de ce qui
   est dans `reglages.ini`.
 - `reglages.ini`, dans le même dossier, est fait pour être modifié à la main : connexion à Jira, projet, classeur de congés, onglet et codes,
   dossier des rapports. « Ouvrir le fichier de réglages » l'ouvre depuis la page, et `ouvrir-reglages.bat`
