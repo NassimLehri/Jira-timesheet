@@ -12,6 +12,7 @@ import sys
 import threading
 import urllib.parse
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,7 +25,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "24"
+VERSION = "25"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -32,7 +33,7 @@ ANCIENNE_CONFIG = ICI / "config.json"
 DEPART = ICI / "reglages.ini"  # facultatif, livré avec l'application : intégré au premier lancement, puis supprimé
 REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
-        "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {}, "equipes": {},
+        "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {}, "equipes": {}, "identifiants": {}, "structure": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
         "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "colonne_nom": "", "ligne_nom": "", "legende": {},
         # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
@@ -43,6 +44,7 @@ VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports
 DANS_REGLAGES = {c[2] for c in reglages.CHAMPS} & set(VIDE) | {"legende"}
 VALIDITE_DROITS = timedelta(days=30)
 VALIDITE_SEMAINE = timedelta(minutes=5)
+VALIDITE_COMPLETE = timedelta(hours=2)  # au-delà, tout est relu au lieu des seuls changements
 TAILLE_MAX = 60 * 1024 * 1024
 ERREURS = (service.ErreurRapport, ErreurJira, ErreurConges, ValueError, OSError)
 
@@ -58,7 +60,7 @@ class Application:
         self.jira = self.compte = self.classeur = None
         self.fichiers = {}
         self.assignes = None, {}
-        self.lus = self.presences_lues = None  # dernière lecture pour « Ma semaine »
+        self.lus, self.presences_lues = {}, None  # dernières lectures pour « Ma semaine », par personne
         self.verrou_semaine = threading.Lock()
         self.travail = {"etat": "repos"}
         self.verrou = threading.Lock()
@@ -255,7 +257,8 @@ class Application:
         ident = min(compte["ids"])
         meme = (client.url, ident) == (self.config["url"], self.config["compte"])
         self._retenir(url=client.url, utilisateur=utilisateur, jeton=coffre_ok, compte=ident,
-                      droits=self.config["droits"] if meme else {}, equipes=self.config["equipes"] if meme else {})
+                      droits=self.config["droits"] if meme else {}, equipes=self.config["equipes"] if meme else {},
+                      identifiants=self.config["identifiants"] if meme else {}, structure=self.config["structure"] if meme else {})
         return {"nom": compte["nom"], "memorise": bool(coffre_ok), "alerte": alerte}
 
     def oublier(self, _):
@@ -431,20 +434,13 @@ class Application:
             self._exiger_admin(projet, "La semaine d'une autre personne est réservée")
         with self.verrou_semaine:
             seuil = min(ici, debut(lundi + timedelta(7))) - calcul.FENETRE - timedelta(1)
-            l = self.lus
-            if q.get("forcer") or not l or l["qui"] != (client, projet) or autre > l["tout"] or l["seuil"] > seuil or ici - l["quand"] > VALIDITE_SEMAINE:
-                champs = client.champs()
-                bruts, complet = semaine.lire(client, projet, champs, seuil, autre)
-                if not bruts:
-                    client.projet(projet)  # une clé erronée donne une erreur claire plutôt qu'une semaine vide
-                l = self.lus = {"qui": (client, projet), "seuil": seuil, "tout": autre, "quand": ici, "bruts": bruts, "complet": complet,
-                                "champs": champs, "cats": semaine.categories(client)}
+            l = self._lire_semaine(projet, seuil, qui if autre else "", ici, q)
             if autre:
-                equipe = self._retenir_equipe(projet, {i: n for i, n in semaine.personnes(l["bruts"], debut(lundi)).items()
+                equipe = self._retenir_equipe(projet, {i: n for i, n in semaine.personnes(list(l["bruts"].values()), debut(lundi)).items()
                                                        if i not in self.compte["ids"]})
                 if qui not in equipe:
                     raise ValueError("Cette personne n'a aucun ticket récent dans ce projet. Choisissez-en une autre dans la liste.")
-                compte = {"nom": equipe[qui], "ids": {qui}}
+                compte = {"nom": equipe[qui], "ids": {qui, self.config["identifiants"].get(qui) or qui}}
                 regles = q.get("exclusions", "")
                 if calcul.Exclusions(regles).limite(calcul.Segment(debut(lundi), calcul.FIN, qui, equipe[qui])) <= debut(lundi):
                     regles = ""
@@ -452,12 +448,65 @@ class Application:
                 presences, souci = self._presences_semaine(q, lundi), ""
             except ErreurConges as e:
                 presences, souci = None, str(e)
-            res = semaine.vue(client, projet, compte, lundi, ici, l["bruts"], l["complet"], l["champs"], l["cats"], presences,
-                              regles if autre else "")
+            res = semaine.vue(client, projet, compte, lundi, ici, list(l["bruts"].values()), l["complet"], l["champs"], l["cats"], presences,
+                              regles if autre else "", l["epics"])
         if self.config["projet"] != projet:
             self._retenir(projet=projet)
         # Une personne exclue du rapport reste consultable ici ; seule une date de départ en cours de semaine est appliquée.
         return {**res, "souci_conges": souci, "lu": f"{l['quand']:%H:%M}", "autre": compte["nom"] if autre else ""}
+
+    def _lire_semaine(self, projet, seuil, qui, ici, q):
+        """Tickets depuis le seuil pour la personne (vide : le compte connecté), en ne demandant à Jira que ce qui manque."""
+        client = self.jira
+        if self.lus.get("source") != (client, projet) or q.get("forcer"):
+            self.lus = {"source": (client, projet)}
+        # Une lecture de tout le projet, si elle existe déjà, vaut pour chaque personne.
+        l = next((x for x in (self.lus.get("*"), self.lus.get(qui)) if x and x["seuil"] <= seuil), self.lus.get(qui))
+        if l and ici - l["complet_le"] > VALIDITE_COMPLETE:
+            l = None
+        if l and l["seuil"] <= seuil and not q.get("actualiser") and ici - l["quand"] <= VALIDITE_SEMAINE:
+            return l
+        champs, cats = self._structure(client, bool(q.get("forcer")))
+        if l:
+            # Cinq minutes de marge pour l'indexation de Jira.
+            minutes = max(0, int((ici - l["quand"]).total_seconds() // 60)) + 5
+            try:
+                bruts, complet = semaine.lire(client, projet, champs, min(seuil, l["seuil"]), l["jql"], (l["seuil"], minutes))
+            except ErreurJira as e:
+                if "400" not in str(e):
+                    raise  # recherche partielle refusée par cette instance : lecture complète ci-dessous
+            else:
+                l["bruts"].update((b["key"], b) for b in bruts)
+                l.update(seuil=min(seuil, l["seuil"]), quand=ici, complet=l["complet"] and complet)
+                return l
+        login = self.config["identifiants"].get(qui, "")
+        # Sans identifiant utilisable dans une recherche, tout le projet est lu.
+        jql = "currentUser()" if not qui else json.dumps(login, ensure_ascii=False) if login else None
+        bruts, complet = semaine.lire(client, projet, champs, seuil, jql)
+        if qui and jql and not bruts:
+            jql = None
+            bruts, complet = semaine.lire(client, projet, champs, seuil, None)
+        if not bruts:
+            client.projet(projet)  # une clé erronée donne une erreur claire plutôt qu'une semaine vide
+        l = {"seuil": seuil, "quand": ici, "complet_le": ici, "bruts": {b["key"]: b for b in bruts}, "complet": complet, "jql": jql,
+             "champs": champs, "cats": cats, "epics": semaine.Epics(client)}
+        self.lus[qui if jql else "*"] = l
+        return l
+
+    def _structure(self, client, forcer=False):
+        """Champs et catégories de statuts de ce Jira. Ils changent rarement : conservés comme le profil, sauf « Relire Jira »."""
+        connue = self.config["structure"]
+        try:
+            lue = datetime.fromisoformat(connue["verifie"])
+        except (KeyError, TypeError, ValueError):
+            lue = None
+        if not forcer and lue and timedelta(0) <= maintenant() - lue < VALIDITE_DROITS and connue.get("champs") and connue.get("cats"):
+            return connue["champs"], connue["cats"]
+        with ThreadPoolExecutor(1) as fil:
+            cats = fil.submit(semaine.categories, client)
+            champs, cats = client.champs(), cats.result()
+        self._retenir(structure={"champs": champs, "cats": cats, "verifie": maintenant().isoformat()})
+        return champs, cats
 
     def _semaine_demandee(self, q):
         projet = q.get("projet", "").strip().upper()
@@ -498,6 +547,9 @@ class Application:
             qui = [t["fields"].get("assignee") or {} for t in tickets]
             self._retenir_equipe(projet, {i: a.get("displayName") or i for a in qui if (i := a.get("key") or a.get("name"))
                                           and i not in self.compte["ids"]})
+            logins = {a["key"]: a["name"] for a in qui if a.get("key") and a.get("name")}
+            if not logins.items() <= self.config["identifiants"].items():
+                self._retenir(identifiants={**self.config["identifiants"], **logins})
         regles, res = calcul.Exclusions(q.get("exclusions", "")), []
         gens = {i: n for i, n in self._retenir_equipe(projet, {}).items() if i not in self.compte["ids"]}
         gens[min(self.compte["ids"])] = self.compte["nom"]

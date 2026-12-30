@@ -4,6 +4,7 @@ Seules des requêtes GET sont émises. Le jeton reste en mémoire et n'apparaît
 dans aucun message.
 """
 import base64
+import gzip
 import json
 import os
 import re
@@ -12,10 +13,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from .calendrier import normaliser
 
 LOCAUX = ("127.0.0.1", "localhost")
+SIMULTANEES = 4  # requêtes en parallèle : assez pour gagner du temps, sans surcharger Jira
 
 
 class ErreurJira(Exception):
@@ -63,11 +66,14 @@ class Jira:
         url = f"{self.url}/rest/api/2/{chemin}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
-        req = urllib.request.Request(url, headers={"Authorization": self._auth, "Accept": "application/json"})
+        req = urllib.request.Request(url, headers={"Authorization": self._auth, "Accept": "application/json",
+                                                   "Accept-Encoding": "gzip"})
         for essai in range(4):
             try:
                 with self._ouvrir(req, timeout=90) as rep:
                     corps = rep.read()
+                    if rep.headers.get("Content-Encoding", "").lower() == "gzip":
+                        corps = gzip.decompress(corps)
                 try:
                     return json.loads(corps)
                 except ValueError:
@@ -78,7 +84,7 @@ class Jira:
                     time.sleep(min(int(attente), 60) if attente.isdigit() else self._pause * 2 ** essai)
                     continue
                 raise ErreurJira(self._message(e))
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            except (urllib.error.URLError, TimeoutError, ConnectionError, EOFError) as e:
                 raison = getattr(e, "reason", e)
                 if isinstance(raison, ssl.SSLCertVerificationError):
                     raise ErreurJira("Certificat du serveur Jira non reconnu. Renseignez la variable JIRA_CA avec "
@@ -146,21 +152,36 @@ class Jira:
         params = {"jql": jql, "fields": ",".join(champs), "maxResults": lot, "validateQuery": "false"}
         if historique:
             params["expand"] = "changelog"
-        tickets, depart = {}, 0
-        while True:
-            page = self.get("search", startAt=depart, **params)
-            recus, total = page.get("issues", []), page.get("total", 0)
-            for t in recus:
-                tickets[t["key"]] = t
-            depart += len(recus)
-            if progres:
-                progres(min(depart, total), total)
-            if not recus or depart >= total:
-                break
-        if historique:
-            for cle, t in tickets.items():
-                if _tronque(t):
-                    t["changelog"] = self.get("issue/" + cle, expand="changelog", fields="summary").get("changelog")
+        page = self.get("search", startAt=0, **params)
+        recus, total = page.get("issues", []), page.get("total", 0)
+        tickets, taille = {t["key"]: t for t in recus}, len(recus)
+
+        def tranche(depart):
+            """Une page ; Jira peut la servir en plusieurs fois."""
+            res, fin = [], min(depart + taille, total)
+            while depart < fin:
+                lus = self.get("search", startAt=depart, **{**params, "maxResults": fin - depart}).get("issues", [])
+                if not lus:
+                    break
+                res += lus
+                depart += len(lus)
+            return res
+
+        if progres:
+            progres(min(taille, total), total)
+        with ThreadPoolExecutor(SIMULTANEES) as fils:
+            nombre = taille
+            for lus in fils.map(tranche, range(taille, total, taille) if taille else ()):
+                tickets.update((t["key"], t) for t in lus)
+                nombre += len(lus)
+                if progres:
+                    progres(min(nombre, total), total)
+            if historique:
+                def completer(cle):
+                    return self.get("issue/" + cle, expand="changelog", fields="summary").get("changelog")
+                tronques = [c for c, t in tickets.items() if _tronque(t)]
+                for cle, journal in zip(tronques, fils.map(completer, tronques)):
+                    tickets[cle]["changelog"] = journal
         return list(tickets.values()), len(tickets) >= total
 
     def par_cles(self, projet, cles, champs):

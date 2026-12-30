@@ -31,11 +31,16 @@ nav .point{display:inline-block;margin-left:8px;padding:0 7px;border-radius:9px;
 .cases{display:grid;grid-template-columns:repeat(5,1fr)}
 .jour{padding:9px 8px 7px;border-left:1px solid var(--line);font-size:.8rem;line-height:1.25;color:var(--muted);min-width:0}
 .jour b{display:block;font-size:1rem;color:var(--ink)}.jour.auj{background:#fff3d6}.jour.auj b{color:#6b4300}
-.rang>.lib{padding:9px 14px;min-width:0}.rang>.heures{padding:9px 14px;text-align:right;font-size:.8rem;color:var(--muted);line-height:1.3}
+.rang>.lib{padding:9px 14px;min-width:0}.rang>.heures{padding:9px 14px;text-align:right;font-weight:400;font-size:.8rem;color:var(--muted);line-height:1.3}
 .heures b{display:block;font-size:1.05rem;color:var(--ink);font-weight:600}
-.epic{background:#f0f4f7;box-shadow:inset 6px 0 var(--ton);border-top:1px solid var(--line)}
-.epic .lib{grid-column:1/3;align-self:center;display:flex;gap:10px;align-items:baseline;font-weight:650;border-left:6px solid transparent}
-.epic .lib small{font-weight:400;color:var(--muted)}
+details.epic{margin:0;border-top:1px solid var(--line)}
+details.epic>summary{list-style:none;color:inherit;background:#f0f4f7}details.epic>summary::-webkit-details-marker{display:none}
+details.epic>summary:hover{background:#e6edf1}
+.epic>summary>.lib{border-left:6px solid var(--ton);position:relative;padding-left:32px;overflow-wrap:anywhere}
+.epic>summary>.lib::before{content:"";position:absolute;left:14px;top:16px;border:5px solid transparent;border-left:7px solid var(--blue);border-right:0;transition:transform .12s}
+.epic[open]>summary>.lib::before{transform:rotate(90deg)}
+.epic>summary small{display:block;font-weight:400;color:var(--muted)}
+.jours .lib{display:flex;align-items:center}.jours .lib button{padding:5px 11px;font-size:.88rem}
 details.ticket{margin:0;border-top:1px solid var(--line)}
 details.ticket>summary{list-style:none;color:inherit;font-weight:400}details.ticket>summary::-webkit-details-marker{display:none}
 details.ticket>summary:hover{background:#f8fafb}details.ticket[open]>summary{background:#f8fafb}
@@ -52,7 +57,7 @@ details.ticket>summary:hover{background:#f8fafb}details.ticket[open]>summary{bac
 .legende{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 0;color:var(--muted);font-size:.88rem}
 .legende i{display:inline-block;width:22px;height:12px;border:1px solid var(--blue);border-radius:2px;margin-right:7px;vertical-align:-1px}.legende i.plein{background:var(--blue)}
 nav button{white-space:nowrap}#voir-semaine{margin-top:14px}.rien{padding:34px 20px;text-align:center}
-@media(max-width:760px){nav{order:3;flex-basis:100%}nav button{padding:9px 11px 11px;font-size:.92rem}#version{padding-bottom:0}nav .point{width:10px;height:10px;padding:0;font-size:0}h1{padding-bottom:6px}.rang{grid-template-columns:minmax(0,1fr) 132px}.rang>.cases,.rang>.piste{grid-column:1/-1;grid-row:2}.jours>.lib,.jours>.heures{display:none}.epic .lib{grid-column:1}.bloc{font-size:.68rem;padding:0 3px}.jour{padding:7px 5px;font-size:.7rem}.barre .fin{margin-left:0}.barre .titre{flex-basis:100%;order:-1;margin:0 0 4px}}
+@media(max-width:760px){nav{order:3;flex-basis:100%}nav button{padding:9px 11px 11px;font-size:.92rem}#version{padding-bottom:0}nav .point{width:10px;height:10px;padding:0;font-size:0}h1{padding-bottom:6px}.rang{grid-template-columns:minmax(0,1fr) 132px}.rang>.cases,.rang>.piste{grid-column:1/-1;grid-row:2}.jours>.heures{display:none}.jours>.lib{grid-column:1/-1;padding:8px 10px}.bloc{font-size:.68rem;padding:0 3px}.jour{padding:7px 5px;font-size:.7rem}.barre .fin{margin-left:0}.barre .titre{flex-basis:100%;order:-1;margin:0 0 4px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 main{padding:22px 20px 70px}
 section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:16px}
@@ -402,9 +407,9 @@ async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = fal
   const autreQui = semaine && semaine.personne !== personne;
   if (autreQui) { $('s-frise').hidden = true; $('s-pied').replaceChildren(); }  // jamais la semaine d'une personne sous le nom d'une autre
   $('s-copier').textContent = personne ? 'Copier cette semaine' : 'Copier ma semaine';
-  if (!semaine || autreQui || semaine.lundi !== lundi) { message('m-semaine', personne ? `Lecture des tickets de ${nomChoisi()} dans Jira… La première lecture de l’équipe est plus longue.` : 'Lecture de vos tickets dans Jira…'); $('s-phrase').textContent = ''; $('s-copier').disabled = true; }
+  if (!semaine || autreQui || semaine.lundi !== lundi) { message('m-semaine', personne ? `Lecture des tickets de ${nomChoisi()} dans Jira… Première lecture : quelques instants.` : 'Lecture de vos tickets dans Jira…'); $('s-phrase').textContent = ''; $('s-copier').disabled = true; }
   try {
-    const r = await api('semaine', {...demande(), lundi, personne, forcer});
+    const r = await api('semaine', {...demande(), lundi, personne, forcer: forcer && !discret, actualiser: discret});
     if (n !== demandeSemaine) return;
     semaine = {...r, personne}; lueLe = Date.now();
     message('m-semaine', '');
@@ -447,8 +452,14 @@ function heures(x, r) {
   else d.append(el('b', x.attribue), 'attribué');
   return d;
 }
+const ouverts = new Set();  // lignes dépliées, gardées d'une semaine et d'une relecture à l'autre
+function boutonPlis() {
+  const b = $('s-plis'), plis = [...$('s-frise').querySelectorAll('details.epic')];
+  b.hidden = !plis.length; b.textContent = plis.every(d => d.open) ? 'Tout replier' : 'Tout déplier';
+}
 function dessiner() {
-  const r = semaine, frise = $('s-frise'), pied = [], ouverts = new Set([...frise.querySelectorAll('details[open]')].map(d => d.dataset.cle));
+  const r = semaine, frise = $('s-frise'), pied = [], dejaVus = [...frise.querySelectorAll('details')];
+  dejaVus.forEach(d => d.open ? ouverts.add(d.dataset.cle) : ouverts.delete(d.dataset.cle));
   $('s-phrase').textContent = phrase(r); $('s-copier').disabled = !r.epics.length; frise.hidden = false;
   const tete = el('div', null, {className: 'rang jours'}), cases = el('div', null, {className: 'cases'});
   r.jours.forEach(j => {
@@ -456,18 +467,27 @@ function dessiner() {
     c.append(el('b', j.nom), j.libelle || (j.aujourdhui ? 'Aujourd’hui' : ''));
     cases.append(c);
   });
-  tete.append(el('div', null, {className: 'lib'}), cases, el('div', null, {className: 'heures'}));
+  const coin = el('div', null, {className: 'lib'}), plis = el('button', '', {type: 'button', id: 's-plis'});
+  plis.addEventListener('click', () => {
+    const tous = [...frise.querySelectorAll('details.epic')], ouvrir = !tous.every(d => d.open);
+    tous.forEach(d => { d.open = ouvrir; });
+  });
+  coin.append(plis);
+  tete.append(coin, cases, el('div', null, {className: 'heures'}));
   frise.replaceChildren(tete);
   if (!r.epics.length) frise.append(el('p', `Aucun ticket ${aNom(r)} n’a été trouvé pour cette semaine dans ce projet.`, {className: 'rien'}));
   r.epics.forEach(e => {
-    const groupe = el('div'), rang = el('div', null, {className: 'rang epic'}), lib = el('div', null, {className: 'lib'});
+    const groupe = el('details', null, {className: 'epic'}), rang = el('summary', null, {className: 'rang'}), lib = el('div', null, {className: 'lib'});
     groupe.style.setProperty('--ton', ton(e.nom));
-    lib.append(el('span', e.nom || 'Sans Epic'), ...(e.version ? [el('small', e.version)] : []));
-    rang.append(lib, e.tickets.length > 1 ? heures(e, r) : el('div'));
+    lib.append(el('span', e.nom || 'Sans Epic'), el('small', pluriel(e.tickets.length, 'ticket') + (e.version ? `, ${e.version}` : '')));
+    rang.append(lib, pisteDe(e.blocs, r, false), heures(e, r));
+    groupe.dataset.cle = 'epic ' + e.nom;
+    groupe.addEventListener('toggle', boutonPlis);
     groupe.append(rang, ...e.tickets.map(x => ligneTicket(x, r)));
-    groupe.querySelectorAll('details').forEach(d => { d.open = ouverts.has(d.dataset.cle); });
+    [groupe, ...groupe.querySelectorAll('details')].forEach(d => { d.open = ouverts.has(d.dataset.cle); });
     frise.append(groupe);
   });
+  boutonPlis();
   if (r.epics.length) {
     const l = el('p', null, {className: 'legende'});
     if (r.categories) {
@@ -487,22 +507,26 @@ function dessiner() {
   r.remarques.forEach(x => pied.push(el('p', x + '.', {className: 'msg alerte'})));
   $('s-pied').replaceChildren(...pied);
 }
-function ligneTicket(x, r) {
-  const d = el('details', null, {className: 'ticket'}), s = el('summary', null, {className: 'rang'});
-  const lib = el('div', null, {className: 'lib'}), piste = el('div', null, {className: 'piste'});
-  lib.append(el('a', x.cle, {href: x.url, target: '_blank', rel: 'noopener noreferrer'}), el('span', x.titre));
+function pisteDe(blocs, r, statuts) {
+  const piste = el('div', null, {className: 'piste'});
   r.jours.forEach((j, i) => {
     if (!['ferie', 'absent', 'futur'].includes(j.etat)) return;
     const v = el('div', null, {className: 'vide ' + j.etat}); v.style.left = i * 20 + '%'; piste.append(v);
   });
   let precedent = '';
-  x.blocs.forEach(b => {
-    const large = (b.a - b.de) > .3, c = el('div', b.statut !== precedent && large ? b.statut : '', {className: 'bloc' + (b.actif !== false ? ' actif' : '') + (large ? '' : ' mince'), title: `${r.jours[b.jour].nom}, ${b.heures} : ${b.statut}`});
+  blocs.forEach(b => {
+    const large = (b.a - b.de) > .3, c = el('div', statuts && b.statut !== precedent && large ? b.statut : '', {className: 'bloc' + (b.actif !== false ? ' actif' : '') + (large ? '' : ' mince'), title: `${r.jours[b.jour].nom}, ${b.heures} : ${b.statut}`});
     c.style.left = `calc(${(b.jour + b.de) * 20}% + 1px)`; c.style.width = `calc(${(b.a - b.de) * 20}% - 1px)`;
     if (large) precedent = b.statut;
     piste.append(c);
   });
-  s.append(lib, piste, heures(x, r));
+  return piste;
+}
+function ligneTicket(x, r) {
+  const d = el('details', null, {className: 'ticket'}), s = el('summary', null, {className: 'rang'});
+  const lib = el('div', null, {className: 'lib'});
+  lib.append(el('a', x.cle, {href: x.url, target: '_blank', rel: 'noopener noreferrer'}), el('span', x.titre));
+  s.append(lib, pisteDe(x.blocs, r, true), heures(x, r));
   const plus = el('div', null, {className: 'plus'}), ul = el('ul');
   plus.append(el('p', `${x.type}, statut « ${x.statut} »` + (x.sprints.length ? `, ${x.sprints.join(', ')}` : ', sans sprint') + '.'));
   x.transitions.forEach(y => { const li = el('li'); li.append(el('span', y.quand), `passé de « ${y.de} » à « ${y.vers} »`); ul.append(li); });

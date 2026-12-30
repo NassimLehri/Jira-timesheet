@@ -1,4 +1,5 @@
 """Jira fictif (format Data Center, API v2) et classeur de congés fictif, pour essayer et tester."""
+import gzip
 import io
 import json
 import re
@@ -98,6 +99,9 @@ class FauxJira(BaseHTTPRequestHandler):
         corps = json.dumps(objet).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if "gzip" in self.headers.get("Accept-Encoding", ""):
+            corps = gzip.compress(corps)
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(corps)))
         self.end_headers()
         self.wfile.write(corps)
@@ -121,10 +125,12 @@ class FauxJira(BaseHTTPRequestHandler):
             return self._rep(200, CHAMPS)
         if chemin == "search":
             jql, sel = q["jql"], self.tickets
-            m = re.search(r'updated >= "([^"]+)"', jql)
-            if m:
-                seuil = datetime.strptime(m[1], "%Y-%m-%d %H:%M")
-                sel = [t for t in sel if datetime.fromisoformat(t["fields"]["updated"][:19]) >= seuil]
+            # « A ET avant B, OU depuis N minutes » : les trois formes demandées par l'application.
+            depuis, avant, recent = (re.search(m, jql) for m in (r'updated >= "(\d[^"]+)"', r'updated < "([^"]+)"', r'updated >= "-(\d+)m"'))
+            if depuis or recent:
+                bornes = [(datetime.strptime(depuis[1], "%Y-%m-%d %H:%M"), datetime.strptime(avant[1], "%Y-%m-%d %H:%M") if avant else datetime.max)] if depuis else []
+                bornes += [(maintenant() - timedelta(minutes=int(recent[1])), datetime.max)] if recent else []
+                sel = [t for t in sel if any(a <= datetime.fromisoformat(t["fields"]["updated"][:19]) < b for a, b in bornes)]
             m = re.search(r"key in \(([^)]*)\)", jql)
             if m:
                 cles = re.findall(r'"([^"]+)"', m[1])

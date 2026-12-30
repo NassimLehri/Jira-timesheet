@@ -20,13 +20,14 @@ C'est l'écran d'accueil une fois Jira et le projet réglés. Il montre, jour pa
 - barre pleine : le ticket était à votre nom **et** en cours dans Jira (catégorie de statut « en cours ») ;
 - barre vide : il était à votre nom, mais à faire, en attente ou terminé.
 
-Les flèches changent de semaine. Un clic sur une ligne montre les changements de statut. « Copier ma semaine » copie un résumé en texte.
+Les Epics sont repliés, comme les personnes dans le rapport : un clic montre leurs tickets, un clic sur un ticket ses changements de statut.
+Les flèches changent de semaine. « Copier ma semaine » copie un résumé en texte.
 Un administrateur du projet dans Jira y choisit aussi une autre personne de l'équipe ; les autres ne voient que leur
 semaine. La liste contient les personnes ayant des tickets récents dans le projet et celles déjà vues,
 mémorisées sur le poste de l'administrateur : elle reste disponible si Jira ne répond pas.
 Rien n'est écrit : cet écran ne crée ni ne modifie aucun rapport. Il décrit l'état des tickets dans Jira, pas les heures travaillées.
 L'écran se relit seul quand on y revient, après la génération d'un rapport, puis toutes les cinq minutes tant qu'il est visible ;
-« Relire Jira » le fait tout de suite. Si Jira ne répond pas, la dernière lecture reste affichée avec un avertissement.
+« Relire Jira » relit tout, tout de suite. Les relectures automatiques et les semaines plus anciennes ne demandent à Jira que ce qui manque. Si Jira ne répond pas, la dernière lecture reste affichée avec un avertissement.
 
 ## Réglages et rapport du mois
 

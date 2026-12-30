@@ -415,13 +415,14 @@ class Bout_en_bout(unittest.TestCase):
                 r = a.equipe(q)
                 self.assertEqual((len(r["personnes"]), r["souci"]), (4, "panne"))
             moi = a.semaine(q)
-            self.assertEqual((moi["autre"], a.lus["tout"]), ("", False))
+            self.assertEqual((moi["autre"], [k for k in a.lus if k != "source"]), ("", [""]))
             r = a.semaine({**q, "personne": "b"})
-            self.assertEqual((r["autre"], a.lus["tout"]), ("Bruno PETIT", True))
+            self.assertEqual((r["autre"], a.lus["b"]["jql"]), ("Bruno PETIT", '"bruno petit"'))  # sans lire tout le projet
             self.assertEqual({k: v for k, v in a.semaine(q).items() if k != "lu"}, {k: v for k, v in moi.items() if k != "lu"})
             self.generer(DT(2026, 12, 14, 8))
             for i, nom in (("b", "Bruno PETIT"), ("c", "Chloé DURAND")):
                 r = a.semaine({**q, "personne": i})
+                self.assertTrue(r["epics"][0]["blocs"])
                 self.assertEqual({k[1]: v for k, v in self.lignes().items() if k[0] == nom},
                                  {t["cle"]: t["attribue"] for e in r["epics"] for t in e["tickets"]})
                 # Exclue du rapport, la personne reste consultable.
@@ -437,6 +438,41 @@ class Bout_en_bout(unittest.TestCase):
             # Même en se disant administrateur dans la demande, on n'obtient que sa propre semaine.
             for ruse in ({"portee": "equipe"}, {"admin": True}, {"personne": "a"}):
                 self.assertEqual(a.semaine({**q, **ruse})["epics"], moi["epics"])
+
+    def test_lecture_complementaire(self):
+        """Semaine plus ancienne et relecture : seul ce qui manque est demandé, pour un résultat identique."""
+        a, b = app.Application({"url": self.jira.url}), app.Application({"url": self.jira.url})
+        vrai, demandes = Jira.chercher, []
+
+        def noter(client, jql, *args, **k):
+            demandes.append(jql)
+            return vrai(client, jql, *args, **k)
+        q = {"projet": "DEMO"}
+        with mock.patch.object(Jira, "chercher", noter), mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 8)):
+            for x in (a, b):
+                x.connexion({"url": self.jira.url, "jeton": demo.JETON})
+            a.semaine({**q, "lundi": "2026-12-14"})
+            del demandes[:]
+            r = a.semaine({**q, "lundi": "2026-11-30"})
+            self.assertRegex(demandes[0], r'\(updated >= "2026-11-22 00:00" AND updated < "2026-11-29 08:00" OR updated >= "-5m"\)')
+            self.assertEqual(r, b.semaine({**q, "lundi": "2026-11-30"}))
+            del demandes[:]
+            a.semaine({**q, "lundi": "2026-12-07"})
+            self.assertFalse([d for d in demandes if "updated" in d])
+        # Recherche partielle refusée par Jira : lecture complète.
+        def refuser(client, jql, *args, **k):
+            if '"-' in jql:
+                raise ErreurJira("Erreur Jira 400.")
+            return vrai(client, jql, *args, **k)
+        with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 8)), mock.patch.object(Jira, "chercher", refuser):
+            self.assertEqual(a.semaine({**q, "lundi": "2026-12-07", "actualiser": True})["epics"], b.semaine({**q, "lundi": "2026-12-07"})["epics"])
+        # Un ticket modifié depuis remplace l'ancien, les autres sont gardés.
+        with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 9)), \
+                mock.patch.object(Jira, "chercher", lambda c, jql, *args, **k: (demandes.append(jql) or
+                                  [demo.ticket("DEMO-10", "Titre changé", DT(2026, 11, 30, 9), qui="a")], True) if "updated" in jql else vrai(c, jql, *args, **k)):
+            r = a.semaine({**q, "lundi": "2026-12-07", "actualiser": True})
+        self.assertIn('updated >= "-65m"', demandes[-1])
+        self.assertEqual({t["cle"]: t["titre"] for e in r["epics"] for t in e["tickets"]}, {"DEMO-10": "Titre changé", "DEMO-11": "Validation du code postal"})
 
     def test_html_seul(self):
         self.generer(DT(2026, 12, 14, 8))
