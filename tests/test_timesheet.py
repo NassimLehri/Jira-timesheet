@@ -12,7 +12,7 @@ import app
 import demo
 from timesheet import calcul, coffre, rapport, service, sharepoint
 from timesheet.calendrier import duree, feries, lire_date_jira, lundis_du_mois, ouvre, temps_ouvre, titre_semaine
-from timesheet.conges import Classeur, ErreurConges, Presences
+from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode
 from timesheet.jira import ErreurJira, Jira, noms_sprints
 
 L = date(2026, 12, 7)
@@ -89,6 +89,37 @@ class Conges(unittest.TestCase):
         self.assertEqual(p.etats("Bruno PETIT", self.jours), ({}, []))
         self.assertEqual(p.etats("Alice MARTIN", self.jours)[0], {L: "absent"})
 
+    def test_onglets_periode(self):
+        noms = ["Synthese", "Equipe A 2025", "Equipe A 2026", "Equipe A 2027", "CAF 2026"]
+
+        def choix(annee, mois, prefixe="Equipe A", noms=noms):
+            r = onglets_periode(noms, annee, mois, prefixe)
+            return r["onglets"], r["manquants"]
+        self.assertEqual(choix(2026, 6), (["Equipe A 2026"], []))
+        self.assertEqual(choix(2026, 1), (["Equipe A 2026", "Equipe A 2025"], []))
+        self.assertEqual(choix(2026, 12), (["Equipe A 2026", "Equipe A 2027"], []))
+        self.assertEqual(choix(2027, 12), (["Equipe A 2027"], ["Equipe A 2028"]))
+        self.assertEqual(choix(2026, 6, ""), ([], []))  # deux familles : on ne devine pas
+        self.assertEqual(choix(2026, 6, "", noms[:3]), (["Equipe A 2026"], []))
+        self.assertEqual(choix(2026, 6, noms=["Grille equipe a 2026 v2"]), (["Grille equipe a 2026 v2"], []))
+        self.assertEqual(choix(2026, 6, noms=["Equipe A 2026 v1", "Equipe A 2026 v2"]), ([], ["Equipe A 2026"]))
+
+    def test_deux_annees(self):
+        """Chaque année vient de son onglet ; un onglet sans dates est ignoré et signalé."""
+        c = Classeur(demo.classeur([["x"]]), "g.xlsx")
+        jours = [date(2026, 12, 28) + timedelta(i) for i in range(8)]
+        feuilles = {"E 2026": [["Nom", *jours], ["Zoé", *["C"] * 8]], "E 2027": [["Nom", "", *jours], ["Zoé", "Dev", *[1] * 8]],
+                    "E 2028": [["vide"]]}
+
+        def cellules(o):
+            return {(i, j): float((v - date(1899, 12, 30)).days) if isinstance(v, date) else float(v) if v == 1 else v
+                    for i, l in enumerate(feuilles[o]) for j, v in enumerate(l) if v != ""}
+        c.cellules = cellules
+        p = Presences(c, list(feuilles))
+        self.assertEqual(p.ignores, ["E 2028"])
+        etats, notes = p.etats("Zoé", [date(2026, 12, 31), date(2027, 1, 4)])
+        self.assertEqual((etats, notes), ({date(2026, 12, 31): "absent"}, []))
+
     def test_numeros_de_jour(self):
         p = self.lire([["", "novembre 2026", "", "", "décembre 2026", "", "", ""], ["Nom", 28, 29, 30, 1, 2, 3, 4],
                        ["Zoé", "", "", 1, "C", 1, 1, 1]])
@@ -123,11 +154,17 @@ class SharePoint(unittest.TestCase):
 
     def test_excel(self):
         def faux(env, delai):
-            Path(env["TS_COPIE"]).write_bytes(b"contenu")
+            Path(env["TS_COPIE"]).write_bytes(b"PKcontenu")
             return ["PID:1", "ECHEC:introuvable", "OK:" + env["TS_LIENS"].split("|")[1]]
-        self.assertEqual(sharepoint.lire_par_excel(self.DOC, lancer=faux)[:2], (b"contenu", "Congés-demo.xlsm"))
-        with self.assertRaisesRegex(ErreurConges, "navigateur"):
-            sharepoint.lire_par_excel(self.DOC, lancer=lambda e, d: ["ECHEC:refus"])
+        self.assertEqual(sharepoint.lire_par_excel(self.DOC, lancer=faux)[:2], (b"PKcontenu", "Congés-demo.xlsm"))
+        with self.assertRaisesRegex(ErreurConges, "- https://a : refus\n- https://b : absent"):
+            sharepoint.lire_par_excel(self.DOC, lancer=lambda e, d: ["ECHEC:https://a : refus", "ECHEC:https://b : absent"])
+
+        def chiffre(env, delai):
+            Path(env["TS_COPIE"]).write_bytes(b"\xd0\xcf\x11\xe0")
+            return ["OK:x"]
+        with self.assertRaisesRegex(ErreurConges, "chiffrée"):
+            sharepoint.lire_par_excel(self.DOC, lancer=chiffre)
 
     def test_navigateur(self):
         with tempfile.TemporaryDirectory() as t:
@@ -309,6 +346,18 @@ class Bout_en_bout(unittest.TestCase):
             self.assertEqual(app.Application().initial({})["lecture_conges"], "classeur_chemin")
             a.classeur_envoye(f.read_bytes(), "g.xlsx")
             self.assertEqual(app.Application().initial({})["lecture_conges"], "")
+
+    def test_prefixe_retenu(self):
+        a = app.Application({"url": self.jira.url})
+        q = {"mois": "12", "annee": "2026"}
+        self.assertIsNone(a.onglets(q)["onglets"])
+        a.classeur = Classeur(demo.classeur(demo.grille_demo(L), "Equipe A 2026"), "g.xlsx")
+        a.grille({"onglets": ["Equipe A 2026"], "legende": {"present": "1", "absent": "C a", "demi": "0,5"}})
+        self.assertEqual(a.config["prefixe_onglets"], "Equipe A")
+        a.classeur._feuilles.update({"Autre 2026": "", "Equipe A 2027": ""})
+        self.assertEqual(a.onglets(q)["onglets"], ["Equipe A 2026", "Equipe A 2027"])
+        a._retenir(prefixe_onglets="")  # réglages d'une version antérieure : déduit du dernier onglet lu
+        self.assertEqual(a.onglets({"mois": "3", "annee": "2026"})["onglets"], ["Equipe A 2026"])
 
     def test_profil_conserve(self):
         config, url = self.racine / "config.json", self.jira.url

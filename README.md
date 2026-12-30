@@ -29,7 +29,11 @@ Le navigateur s'ouvre sur l'application, accessible uniquement depuis votre post
 
 ### Lire le classeur dans SharePoint
 
-La dernière lecture réussie est refaite à chaque lancement, avec les mêmes onglets et la même légende. Un fichier choisi avec
+Les onglets sont choisis selon la période du rapport : « nom année » (par exemple « Equipe 2026 »), plus l'année précédente pour un
+rapport de janvier et la suivante pour un rapport de décembre. Le nom est déduit du classeur ; s'il y en a plusieurs possibles, cochez
+l'onglet une fois et il sera retenu sur votre poste.
+
+La dernière lecture réussie est refaite à chaque lancement, avec la même légende. Un fichier choisi avec
 « Choisir le classeur » fait exception : le navigateur ne donne pas son emplacement. Pour le relire seul, indiquez son chemin.
 
 - **Lire dans SharePoint** (Windows avec Excel) : Excel ouvre le lien en arrière-plan, en lecture seule et macros désactivées,
@@ -37,8 +41,8 @@ La dernière lecture réussie est refaite à chaque lancement, avec les mêmes o
 - **Passer par le navigateur** (tous systèmes) : le navigateur télécharge le fichier avec la session Microsoft et l'application le
   lit dès son arrivée dans Téléchargements. Cette copie y reste ; supprimez-la si besoin.
 
-Un lien copié depuis la barre d'adresse (`Doc.aspx`) ne contient pas le dossier : l'application essaie la racine de la
-bibliothèque. Si le fichier est ailleurs, ouvrez « Excel ne trouve pas le fichier ? » et indiquez son dossier, qui sera mémorisé.
+Un lien copié depuis la barre d'adresse (`Doc.aspx`) ne contient pas le dossier : l'application essaie les fichiers récents
+d'Excel, puis la racine de la bibliothèque. En cas d'échec, elle passe seule par le navigateur et affiche la raison. Si le fichier est ailleurs, ouvrez « Excel ne trouve pas le fichier ? » et indiquez son dossier, qui sera mémorisé.
 
 ## Règles appliquées
 

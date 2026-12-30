@@ -26,6 +26,8 @@ EXTENSIONS = (".xlsx", ".xlsm")
 SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+$connus = @()
+try { foreach ($b in [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application').Workbooks) { $connus += $b.FullName } } catch { }
 $avant = @(Get-Process -Name EXCEL -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
 try { $xl = New-Object -ComObject Excel.Application } catch { 'ABSENT:' + $_.Exception.Message; exit 2 }
 $nouveaux = @(Get-Process -Name EXCEL -ErrorAction SilentlyContinue | ForEach-Object { $_.Id } | Where-Object { $avant -notcontains $_ })
@@ -35,15 +37,24 @@ try {
   $xl.DisplayAlerts = $false
   $xl.AutomationSecurity = 3
   $xl.EnableEvents = $false
-  foreach ($lien in ($env:TS_LIENS -split '\|')) {
+  try { foreach ($f in $xl.RecentFiles) { $connus += $f.Path } } catch { }
+  $liens = @()
+  if ($env:TS_NOM) {
+    foreach ($c in $connus) {
+      $u = [Uri]::UnescapeDataString(([string]$c -split '\?')[0])
+      if ($u.StartsWith($env:TS_SITE + '/', 'OrdinalIgnoreCase') -and (($u -split '/')[-1] -eq $env:TS_NOM)) { $liens += $u }
+    }
+  }
+  $liens = @(@($liens) + @($env:TS_LIENS -split '\|') | Select-Object -Unique)
+  foreach ($lien in $liens) {
     $wb = $null
     try {
       $wb = $xl.Workbooks.Open($lien, 0, $true)
-      if ($env:TS_NOM -and ($wb.Name -ne $env:TS_NOM)) { throw ('Autre document obtenu : ' + $wb.Name) }
+      if ($env:TS_NOM -and ($lien -ne $env:TS_ORIGINE) -and ($wb.Name -ne $env:TS_NOM)) { throw ('Autre document obtenu : ' + $wb.Name) }
       $wb.SaveCopyAs($env:TS_COPIE)
       'OK:' + $wb.FullName
       $ok = $true
-    } catch { 'ECHEC:' + ($_.Exception.Message -replace '\s+', ' ') }
+    } catch { 'ECHEC:' + $lien + ' : ' + ($_.Exception.Message -replace '\s+', ' ') }
     finally { if ($wb) { try { $wb.Close($false) } catch { } } }
     if ($ok) { break }
   }
@@ -66,10 +77,11 @@ class Lien:
             raise ErreurConges("Lien SharePoint attendu, de la forme https://….sharepoint.com/…")
         racine, chemin = f"https://{hote}", unquote(u.path)
         q = {k.lower(): v[0] for k, v in parse_qs(u.query).items()}
-        self.nom, self.candidats = "", []
+        self.nom, self.candidats, self.site = "", [], racine
         site, page, _ = chemin.partition("/_layouts/")
         guid = re.fullmatch(r"\{?([0-9a-fA-F-]{36})\}?", q.get("sourcedoc", ""))
         if page and guid:
+            self.site = racine + site
             self.nom = q.get("file", "")
             if self.nom:
                 self._verifier_nom()
@@ -112,19 +124,27 @@ def lire_par_excel(url, dossier="", delai=150, lancer=None):
     with tempfile.TemporaryDirectory(prefix="timesheet-", ignore_cleanup_errors=True) if sys.version_info >= (3, 10) \
             else tempfile.TemporaryDirectory(prefix="timesheet-") as temporaire:
         copie = Path(temporaire) / ("copie" + (Path(lien.nom).suffix or ".xlsm"))
-        env = {**os.environ, "TS_LIENS": "|".join(lien.candidats), "TS_NOM": lien.nom, "TS_COPIE": str(copie)}
+        env = {**os.environ, "TS_LIENS": "|".join(lien.candidats), "TS_NOM": lien.nom, "TS_COPIE": str(copie),
+               "TS_SITE": lien.site, "TS_ORIGINE": lien.url}
         sortie = (lancer or _powershell)(env, delai)
         ouvert = next((l[3:] for l in sortie if l.startswith("OK:")), None)
         if ouvert and copie.is_file():
-            return copie.read_bytes(), lien.nom or unquote(ouvert).rsplit("/", 1)[-1], ouvert
-    if any(l.startswith("ABSENT:") for l in sortie):
-        raise ErreurConges("Excel n'a pas pu être démarré sur ce poste. Utilisez « Passer par le navigateur ».")
+            donnees = copie.read_bytes()
+            if donnees[:4] == b"\xd0\xcf\x11\xe0":
+                raise ErreurConges("Excel a ouvert le classeur, mais sa copie est chiffrée (étiquette de confidentialité ou mot de "
+                                   "passe) : l'application ne peut pas la lire.")
+            if donnees[:2] != b"PK":
+                raise ErreurConges(f"Excel a obtenu autre chose que le classeur en ouvrant {ouvert}.")
+            return donnees, lien.nom or unquote(ouvert).rsplit("/", 1)[-1], ouvert
+    detail = "".join(f"\n- {l[6:]}" for l in sortie if l.startswith("ECHEC:"))
+    absent = next((l[7:] for l in sortie if l.startswith("ABSENT:")), None)
+    if absent is not None:
+        raise ErreurConges(f"Excel n'a pas pu être démarré sur ce poste : {absent}")
     if "DELAI" in sortie:
-        raise ErreurConges("Excel n'a pas répondu à temps : une fenêtre de connexion Microsoft attend peut-être. "
-                           "Ouvrez une fois le classeur dans Excel, ou utilisez « Passer par le navigateur ».")
-    echec = next((l[6:] for l in sortie if l.startswith("ECHEC:")), "aucun détail")
-    raise ErreurConges(f"Excel n'a pas pu ouvrir le classeur ({echec[:200]}). Indiquez le dossier SharePoint du fichier sous "
-                       "les boutons, ou utilisez « Passer par le navigateur ».")
+        raise ErreurConges("Excel n'a pas répondu à temps : une fenêtre de connexion Microsoft attend peut-être." + detail)
+    if not detail:
+        raise ErreurConges("PowerShell n'a rien renvoyé : il est probablement restreint sur ce poste.")
+    raise ErreurConges("Excel n'a pas pu ouvrir le classeur. Adresses essayées :" + detail)
 
 
 def _powershell(env, delai):
@@ -134,7 +154,7 @@ def _powershell(env, delai):
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError:
-        raise ErreurConges("PowerShell est bloqué sur ce poste. Utilisez « Passer par le navigateur ».")
+        raise ErreurConges("PowerShell est bloqué sur ce poste.")
     fini = True
     try:
         brut, _ = p.communicate(timeout=delai)

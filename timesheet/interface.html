@@ -24,7 +24,7 @@ button{padding:10px 16px;border-radius:8px;border:1px solid var(--blue);backgrou
 button.principal{background:var(--blue);color:#fff}button:disabled{opacity:.55;cursor:default}
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px}
 .choix{display:flex;gap:9px;align-items:baseline;margin:6px 0}
-.msg{margin-top:14px;padding:10px 13px;border-radius:8px;background:var(--soft);overflow-wrap:anywhere}
+.msg{margin-top:14px;padding:10px 13px;border-radius:8px;background:var(--soft);overflow-wrap:anywhere;white-space:pre-line}
 .msg:empty{display:none}.msg.erreur{background:var(--errbg);color:var(--err)}.msg.alerte{background:var(--warnbg);color:var(--warn)}
 .sous{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 details{margin-top:14px}summary{cursor:pointer;color:var(--blue);font-weight:650}
@@ -75,6 +75,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <label class="champ" style="margin-top:12px">Lien SharePoint du classeur<input id="lien" type="url" placeholder="https://….sharepoint.com/…"></label>
 <p class="aide" id="aide-lien"></p>
 <div class="actions" style="margin-top:10px"><button type="button" id="sp-excel">Lire dans SharePoint</button><button type="button" id="sp-nav">Passer par le navigateur</button></div>
+<details id="echec-excel" hidden><summary>Excel n’a pas pu lire le classeur : voir la raison</summary><p class="msg alerte" id="raison-excel"></p></details>
 <details id="zone-dossier"><summary>Excel ne trouve pas le fichier ?</summary><label class="champ" style="margin-top:10px">Dossier du classeur dans SharePoint<input id="dossier" placeholder="Dossier/Sous-dossier"></label><p class="aide">C’est le dossier affiché dans SharePoint au-dessus du fichier. Le lien ne le contient pas toujours.</p></details>
 <details id="local"><summary>Utiliser plutôt un fichier de ce poste</summary>
 <div class="grille" style="margin-top:12px">
@@ -82,7 +83,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div><label class="champ">ou son chemin sur ce poste<input id="chemin"></label><div class="actions" style="margin-top:8px"><button type="button" id="lire-chemin">Lire ce chemin</button></div></div>
 </div></details>
 <div id="zone-grille" class="sous" hidden>
-<fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:650">Onglets à lire</legend><div id="onglets"></div></fieldset>
+<fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:650">Onglets à lire</legend><div id="onglets"></div><p class="aide" id="aide-onglets"></p></fieldset>
 <div class="grille" style="margin-top:14px">
 <label class="champ">Codes « présent »<input id="l-present" value="1"></label>
 <label class="champ">Codes « absent »<input id="l-absent" value="C a"></label>
@@ -182,27 +183,48 @@ function afficherOnglets(r) {
     return l;
   }));
   $('zone-grille').hidden = false;
+  $('aide-onglets').textContent = '';
   message('m-conges', r.nom + ' est lu' + (r.origine ? ' (' + r.origine + ')' : '') + '. Sélectionnez les onglets qui couvrent la période.');
-  // Les onglets de la dernière fois sont recochés, puis la grille est contrôlée.
-  if ($('onglets').querySelector(':checked')) $('verifier-grille').click();
+  return choisirOnglets();
 }
+// Onglets de la période : année du rapport, plus la précédente en janvier et la suivante en décembre.
+async function choisirOnglets() {
+  if ($('zone-grille').hidden) return;
+  const cases = [...$('onglets').querySelectorAll('input')];
+  const r = await api('onglets', {mois: $('mois').value, annee: $('annee').value});
+  if (r.onglets && r.prefixe) {
+    cases.forEach(c => { c.checked = r.onglets.includes(c.value); });
+    $('aide-onglets').textContent = 'Choisis selon la période du rapport.' + (r.manquants.length ? ' Introuvable ou en plusieurs exemplaires : ' + r.manquants.join(', ') + '.' : '');
+  } else if (r.onglets) {
+    $('aide-onglets').textContent = 'Cochez l’onglet de l’année : les suivants seront choisis automatiquement.';
+  }
+  if (cases.some(c => c.checked)) $('verifier-grille').click();
+}
+['mois', 'annee'].forEach(id => $(id).addEventListener('change', () => pendant(null, 'm-conges', choisirOnglets)));
 $('fichier').addEventListener('change', () => {
   const f = $('fichier').files[0];
   if (f) pendant(null, 'm-conges', async () => afficherOnglets(await api('classeur', f, {'X-Nom': encodeURIComponent(f.name)})));
 });
-function lireSharepoint(action, attente) {
-  return () => {
-    if (!$('lien').value.trim()) return message('m-conges', 'Collez d’abord le lien du classeur.', 'erreur');
-    message('m-conges', attente);
-    $('sp-excel').disabled = $('sp-nav').disabled = true;
-    pendant(null, 'm-conges', async () => afficherOnglets(await api(action, {lien: $('lien').value, dossier: $('dossier').value})))
-      .then(() => {
-        if (action === 'sharepoint_excel' && $('m-conges').classList.contains('erreur')) $('zone-dossier').open = true;
-        $('sp-excel').disabled = $('sp-nav').disabled = false; });
-  };
+async function lireSharepoint(parExcel) {
+  if (!$('lien').value.trim()) return message('m-conges', 'Collez d’abord le lien du classeur.', 'erreur');
+  const q = {lien: $('lien').value, dossier: $('dossier').value};
+  $('sp-excel').disabled = $('sp-nav').disabled = true;
+  $('echec-excel').hidden = true;
+  await pendant(null, 'm-conges', async () => {
+    if (parExcel) {
+      message('m-conges', 'Excel ouvre le classeur avec votre compte Microsoft. Cela peut prendre une minute…');
+      try { return await afficherOnglets(await api('sharepoint_excel', q)); } catch (e) {
+        $('raison-excel').textContent = e.message;
+        $('echec-excel').hidden = false;
+      }
+    }
+    message('m-conges', (parExcel ? 'Excel n’a pas pu lire le classeur : essai par le navigateur. ' : '') + 'Le navigateur télécharge le classeur avec votre session. Il sera lu dès son arrivée dans Téléchargements…');
+    await afficherOnglets(await api('sharepoint_navigateur', q));
+  });
+  $('sp-excel').disabled = $('sp-nav').disabled = false;
 }
-$('sp-excel').addEventListener('click', lireSharepoint('sharepoint_excel', 'Excel ouvre le classeur avec votre compte Microsoft. Cela peut prendre une minute…'));
-$('sp-nav').addEventListener('click', lireSharepoint('sharepoint_navigateur', 'Le navigateur télécharge le classeur avec votre session. Il sera lu dès son arrivée dans Téléchargements…'));
+$('sp-excel').addEventListener('click', () => lireSharepoint(true));
+$('sp-nav').addEventListener('click', () => lireSharepoint(false));
 $('lire-chemin').addEventListener('click', ev => pendant(ev.target, 'm-conges', async () =>
   afficherOnglets(await api('classeur_chemin', {chemin: $('chemin').value}))));
 const correspondances = new Map();  // nom Jira -> ligne de la grille
@@ -246,6 +268,7 @@ $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conge
   message('m-conges', '', inconnus ? 'alerte' : '');
   $('m-conges').append(
     el('div', `Dates du ${r.du} au ${r.au}. ` + (r.lecture ? `Classeur ${r.lecture}. ` : '') + (r.modifie ? `Classeur enregistré le ${r.modifie}.` : r.lecture ? '' : 'Date d’enregistrement inconnue.')),
+    ...(r.ignores.length ? [el('p', 'Sans grille de dates, ignoré : ' + r.ignores.join(', ') + '.')] : []),
     ...personnes(r),
     ...liste('Codes trouvés en semaine', r.codes.map(c => `${c.code} : ${sens[c.sens] || 'hors légende, ne sera pas déduit'} (${c.nombre} fois)`)));
 }));
@@ -333,7 +356,7 @@ api('initial').then(async c => {
   ongletsMemorises = c.onglets; $('chemin').value = c.chemin_conges;
   for (const [k, id] of [['present', 'l-present'], ['absent', 'l-absent'], ['demi', 'l-demi']]) if (k in c.legende) $(id).value = c.legende[k];
   $('lien').value = c.lien_conges; $('sp-excel').hidden = !c.excel;
-  $('aide-lien').textContent = (c.excel ? 'Excel ouvre le classeur en lecture seule avec votre compte Microsoft. En cas de blocage, passez par le navigateur.' : 'Le navigateur utilise votre session Microsoft.') + ' Au prochain lancement, le classeur sera relu automatiquement.';
+  $('aide-lien').textContent = (c.excel ? 'Excel ouvre le classeur en lecture seule avec votre compte Microsoft. S’il échoue, le navigateur prend le relais.' : 'Le navigateur utilise votre session Microsoft.') + ' Au prochain lancement, le classeur sera relu automatiquement.';
   $('url').value = c.url; $('racine').value = c.racine;
   $('utilisateur').value = c.utilisateur; $('projet').value = c.projet; $('mois').value = c.mois; $('annee').value = c.annee;
   $('exclusions').value = c.exclusions; $('dossier').value = c.dossier_conges;

@@ -112,6 +112,8 @@ def _notes(d, lundi, arret, maintenant, n, exclusions, complet, champs, ancien, 
             txt += " ; date d’enregistrement inconnue, fraîcheur non vérifiée."
         if maj and maj < arret:
             txt += " Les absences saisies après cette date ne sont pas connues."
+        if p.ignores:
+            txt += f" ⚠ Onglet(s) sans grille de dates, ignoré(s) : {', '.join(p.ignores)}."
         txt += " Absences déduites : " + (" ; ".join(n["absences"]) or "aucune") + "."
         if n["conges"]:
             txt += " ⚠ Non vérifié : " + " ; ".join(n["conges"]) + "."

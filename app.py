@@ -19,7 +19,7 @@ if sys.version_info < (3, 9):
 
 from timesheet import calcul, coffre, service, sharepoint
 from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant, normaliser
-from timesheet.conges import Classeur, ErreurConges, Presences
+from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
 ICI = Path(__file__).resolve().parent
@@ -29,7 +29,7 @@ ANCIENNE_CONFIG = ICI / "config.json"
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
         "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
-        "lecture_conges": "", "chemin_conges": "", "onglets": [], "legende": {},
+        "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "legende": {},
         # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
         "compte": "", "droits": {}}
 VALIDITE_DROITS = timedelta(days=30)
@@ -215,9 +215,23 @@ class Application:
         return sorted((n for n, i in self.assignes[1].items()
                        if exclusions.limite(calcul.Segment(lundi, calcul.FIN, i, n)) > lundi), key=normaliser)
 
+    def onglets(self, q):
+        """Onglets à lire pour la période ; None si elle est incomplète ou le classeur pas encore lu."""
+        if not (self.classeur and q.get("mois") and q.get("annee")):
+            return {"onglets": None, "manquants": [], "prefixe": ""}
+        prefixe = self.config["prefixe_onglets"] or self._prefixe(self.config["onglets"])
+        return onglets_periode(self.classeur.onglets, int(q["annee"]), int(q["mois"]), prefixe)
+
+    @staticmethod
+    def _prefixe(onglets):
+        """Partie commune des onglets choisis, sans l'année ; vide s'ils diffèrent."""
+        prefixes = {normaliser(p): p for p in map(prefixe_onglet, onglets)}
+        return next(iter(prefixes.values())) if len(prefixes) == 1 else ""
+
     def grille(self, q):
         presences = self._presences(q)
-        self._retenir(onglets=[str(o) for o in q["onglets"]], legende={str(k): str(v) for k, v in q["legende"].items()})
+        choisis = [str(o) for o in q["onglets"]]
+        self._retenir(onglets=choisis, prefixe_onglets=self._prefixe(choisis) or self.config["prefixe_onglets"], legende={str(k): str(v) for k, v in q["legende"].items()})
         return presences.apercu(self._personnes(q))
 
     def _demande(self, q):
@@ -277,7 +291,7 @@ class Application:
         return self.travail
 
 
-ROUTES = {"initial", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "grille", "semaines", "generer", "suivi"}
+ROUTES = {"initial", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "grille", "semaines", "generer", "suivi"}
 
 
 class Requete(BaseHTTPRequestHandler):

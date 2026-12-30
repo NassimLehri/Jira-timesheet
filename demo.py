@@ -193,5 +193,5 @@ def demarrer():
     s.RequestHandlerClass.tickets = jeu(lundi, url)
     f = Path(__file__).resolve().parent / "demo-rapports" / "conges-demo.xlsx"
     f.parent.mkdir(exist_ok=True)
-    f.write_bytes(classeur(grille_demo(lundi), modifie=f"{lundi}T07:00:00Z"))
+    f.write_bytes(classeur(grille_demo(lundi), f"Equipe {lundi.year}", modifie=f"{lundi}T07:00:00Z"))
     return {"url": url, "jeton": JETON, "projet": "DEMO", "mois": lundi.month, "annee": lundi.year, "conges": str(f)}

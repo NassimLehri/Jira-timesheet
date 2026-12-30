@@ -19,6 +19,40 @@ class ErreurConges(Exception):
     pass
 
 
+def annee_onglet(nom):
+    m = re.search(r"\b(20\d\d)\b", nom)
+    return int(m[1]) if m else None
+
+
+def prefixe_onglet(nom):
+    """« Equipe A 2026 » -> « Equipe A » ; chaîne vide si l'onglet ne suit pas cette forme."""
+    m = re.match(r"\s*(.*?\S)\s+20\d\d\b", nom)
+    return m[1] if m else ""
+
+
+def onglets_periode(noms, annee, mois, prefixe=""):
+    """Onglets « préfixe année » de la période : l'année du rapport, plus la précédente en janvier
+    et la suivante en décembre. Sans préfixe connu, il est déduit s'il n'y en a qu'un possible."""
+    annees = [annee] + ([annee - 1] if mois == 1 else [annee + 1] if mois == 12 else [])
+    if not prefixe:
+        possibles = {normaliser(p): p for n in noms if annee_onglet(n) == annee and (p := prefixe_onglet(n))}
+        if len(possibles) != 1:
+            return {"onglets": [], "manquants": [], "prefixe": ""}
+        prefixe = next(iter(possibles.values()))
+    choisis, manquants = [], []
+    for a in annees:
+        cherche = normaliser(f"{prefixe} {a}")
+        exacts = [n for n in noms if normaliser(n) == cherche]
+        contient = [n for n in noms if f" {cherche} " in f" {normaliser(n)} "]
+        # Plusieurs onglets possibles (une copie, par exemple) : ne pas choisir à la place de la personne.
+        trouves = exacts or contient
+        if len(trouves) == 1:
+            choisis.append(trouves[0])
+        else:
+            manquants.append(f"{prefixe} {a}")
+    return {"onglets": choisis, "manquants": manquants, "prefixe": prefixe}
+
+
 def _local(e):
     return e.tag.rsplit("}", 1)[-1]
 
@@ -200,11 +234,10 @@ class Classeur:
 
     def grille(self, onglets):
         """Fusionne les onglets : {textes de la ligne: {jour: [codes]}}."""
-        total = {}
+        total, lus, self.ignores = {}, {}, []
         for o in onglets:
             cel = self.cellules(o)
-            an = re.search(r"20\d\d", o)
-            an = int(an.group()) if an else None
+            an = annee_onglet(o)
             droit = self._blocs(cel, an)
             tourne = self._blocs({(c, l): v for (l, c), v in cel.items()}, an)
 
@@ -212,11 +245,20 @@ class Classeur:
                 return sum(bool(v) for jours in b.values() for v in jours.values())
             bloc = max(droit, tourne, key=poids)
             if not bloc:
-                raise ErreurConges(f"Onglet « {o} » : aucune suite de dates reconnue, la grille n'a pas pu être lue.")
+                self.ignores.append(o)
+                continue
+            lus[o] = bloc
+        if not lus:
+            raise ErreurConges(f"Onglet(s) « {', '.join(onglets)} » : aucune suite de dates reconnue, la grille n'a pas pu être lue.")
+        annees = {annee_onglet(o) for o in lus}
+        for o, bloc in lus.items():
+            an = annee_onglet(o)
             for textes, jours in bloc.items():
                 cible = total.setdefault(textes, {})
                 for d, codes in jours.items():
-                    cible.setdefault(d, []).extend(codes)
+                    # Chaque année est lue dans son propre onglet, même si un autre déborde sur elle.
+                    if an is None or d.year == an or d.year not in annees:
+                        cible.setdefault(d, []).extend(codes)
         return total
 
 
@@ -226,6 +268,7 @@ class Presences:
     def __init__(self, classeur, onglets, legende=None, correspondances=None):
         self.classeur, self.onglets = classeur, onglets
         self.grille = classeur.grille(onglets)
+        self.ignores = classeur.ignores
         self.codes = {}
         for etat, codes in (legende or LEGENDE).items():
             for c in codes:
@@ -336,5 +379,5 @@ class Presences:
             "codes": [{"code": c, "nombre": n, "sens": self.codes.get(c)}
                       for c, n in sorted(codes.items(), key=lambda x: -x[1])[:20]],
             "modifie": f"{self.classeur.modifie:%d/%m/%Y à %H:%M}" if self.classeur.modifie else None,
-            "lecture": self.classeur.lecture,
+            "lecture": self.classeur.lecture, "ignores": self.ignores,
         }
