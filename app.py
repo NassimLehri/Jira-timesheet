@@ -23,12 +23,12 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "17"
+VERSION = "18"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
 ANCIENNE_CONFIG = ICI / "config.json"
-DEFAUTS = ICI / "reglages-defaut.ini"  # facultatif, propre à une équipe : même format, complète les champs vides
+DEPART = ICI / "reglages.ini"  # facultatif, livré avec l'application : intégré au premier lancement, puis supprimé
 REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
         "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {},
@@ -56,6 +56,7 @@ class Application:
         self.verrou = threading.Lock()
         self.config = dict(VIDE)
         self.date_reglages, self.alerte_reglages = None, ""
+        self.info_reglages = ""
         if demo:
             self.config.update(url=demo["url"], racine=str(ICI / "demo-rapports"))
         else:
@@ -140,18 +141,27 @@ class Application:
     def _lecture_sharepoint():
         return "sharepoint_excel" if sharepoint.excel_possible() else "sharepoint_navigateur"
 
-    def _completer(self):
-        """Remplit les champs encore vides avec reglages-defaut.ini, s'il est fourni avec l'application."""
+    def _integrer_depart(self):
+        """Verse le reglages.ini livré avec l'application dans celui de la personne, puis le supprime : il n'en reste qu'un.
+        Les réglages déjà remplis par la personne l'emportent."""
+        self.info_reglages = ""
+        if self.alerte_reglages:
+            return
         try:
-            lu = reglages.lire(DEFAUTS)
+            lu = reglages.lire(DEPART)
         except OSError:
             return
         except reglages.ErreurReglages as e:
-            self.alerte_reglages = self.alerte_reglages or str(e)
+            self.info_reglages = str(e)
             return
-        lu.pop(None)  # un jeton est personnel
+        if lu.pop(None):
+            self.info_reglages = f"Un jeton est écrit dans {DEPART} : retirez-le de ce fichier et saisissez-le dans la page."
+            return
         legende = {k: v for k in ("present", "absent", "demi") if (v := lu.pop(k))}
         lu["onglets_fixes"] = self._liste(lu["onglets_fixes"])
+        lu["url"], lu["projet"] = lu["url"].rstrip("/"), lu["projet"].upper()
+        lu["prefixe_onglets"] = prefixe_onglet(lu["prefixe_onglets"]) or lu["prefixe_onglets"]
+        ignores = [v for k, v in lu.items() if isinstance(v, str) and v and self.config[k] not in (VIDE[k], "", v)]
         if self.config["prefixe_onglets"]:
             lu["onglets_fixes"] = []
         neufs = {k: v for k, v in lu.items() if v and self.config[k] in (VIDE[k], "", [])}
@@ -159,9 +169,14 @@ class Application:
             neufs["legende"] = {**legende, **self.config["legende"]}
         if "lien_conges" in neufs and not self.config["lecture_conges"]:
             neufs["lecture_conges"] = self._lecture_sharepoint()
-        if neufs:
-            self.config.update(neufs)
+        self.config.update(neufs)
+        try:
             self._ecrire()
+            DEPART.unlink()  # seulement une fois les valeurs enregistrées
+        except OSError:
+            return
+        if ignores:
+            self.info_reglages = f"Vos réglages ont été gardés ; valeurs livrées non reprises : {', '.join(ignores)}."
 
     @staticmethod
     def _chemin_reglages():
@@ -190,10 +205,10 @@ class Application:
     def initial(self, _):
         if not self.demo:
             self._relire_reglages()
-            self._completer()
+            self._integrer_depart()
         visible = {k: v for k, v in self.config.items() if k != "jeton"}
         return {**visible, "version": VERSION, "reglages": "" if self.demo else self._chemin_reglages(),
-                "alerte_reglages": self.alerte_reglages, "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
+                "alerte_reglages": " ".join(filter(None, [self.alerte_reglages, self.info_reglages])), "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
                 "projets": self._projets(self.config["racine"]), "demo": self.demo,
                 "excel": sharepoint.excel_possible()}
 

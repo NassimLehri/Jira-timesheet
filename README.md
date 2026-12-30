@@ -71,8 +71,8 @@ Avant d'écrire, l'application compare les deux formats et vérifie que les arch
   dossier des rapports. « Ouvrir le fichier de réglages » l'ouvre depuis la page, et `ouvrir-reglages.bat`
   d'un double-clic sous Windows. Seul ce qui y manque est demandé. Un jeton écrit dans ce
   fichier est chiffré par Windows puis retiré du fichier à la lecture suivante.
-- `reglages-defaut.ini`, facultatif, se place à côté de `app.py` : même format, il remplit les champs encore vides (projet et onglet d'une
-  équipe, par exemple). Il n'est pas versionné. Un jeton n'y est jamais lu.
+- Pour préparer l'application pour une équipe, placez un `reglages.ini` à côté de `app.py` (projet, onglet…). Au premier lancement, il
+  remplit les champs encore vides, puis il est supprimé : il ne reste que celui du profil. N'y mettez pas de jeton.
 - Le jeton n'est mémorisé que si « Me connecter automatiquement au lancement » est coché, et seulement sous Windows : il est chiffré par Windows
   et lisible uniquement depuis votre session. Le contenu du fichier de congés n'est jamais enregistré.
 - Le profil conservé est réutilisé pendant 30 jours sans interroger Jira. « Revérifier mon profil » l'actualise tout de suite. Il est

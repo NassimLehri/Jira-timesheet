@@ -453,15 +453,33 @@ class Bout_en_bout(unittest.TestCase):
             self.assertNotIn(url, ini.read_text("utf-8-sig") + config.read_text("utf-8"))
 
     def test_defauts_et_onglets_fixes(self):
-        config, defaut = self.racine / "config.json", self.racine / "defaut.ini"
-        defaut.write_text("[jira]\nprojet = EQUIPE\njeton = secret\n[conges]\nonglet = Equipe A\ncodes_absent = C rtt\n", "utf-8")
+        config, defaut = self.racine / "config.json", self.racine / "livre.ini"
+        defaut.write_text("[jira]\nprojet = EQUIPE\n[conges]\nonglet = Equipe A\ncodes_absent = C rtt\n", "utf-8")
         q = {"mois": "12", "annee": "2026"}
         with mock.patch.object(app, "CONFIG", config), mock.patch.object(app, "ANCIENNE_CONFIG", self.racine / "rien"), \
-                mock.patch.object(app, "DEFAUTS", defaut):
+                mock.patch.object(app, "DEPART", defaut):
             a = app.Application()
             i = a.initial({})
             self.assertEqual((i["projet"], i["prefixe_onglets"], i["legende"], i["jeton_memorise"]), ("EQUIPE", "Equipe A", {"absent": "C rtt"}, False))
+            self.assertFalse(defaut.exists())
+            self.assertIn("projet = EQUIPE", (self.racine / "reglages.ini").read_text("utf-8-sig"))
             a._retenir(projet="AUTRE")
+            # Nouvelle version livrée : les champs vides sont complétés, le reste est gardé et signalé.
+            defaut.write_text("[jira]\nprojet = EQUIPE\n[conges]\nligne_nom = 8\n", "utf-8")
+            i = app.Application().initial({})
+            self.assertEqual((i["projet"], i["ligne_nom"], defaut.exists()), ("AUTRE", "8", False))
+            self.assertIn("EQUIPE", i["alerte_reglages"])
+            a._relire_reglages()
+            defaut.write_text("[jira]\njeton = secret\n", "utf-8")
+            self.assertIn("jeton", app.Application().initial({})["alerte_reglages"])
+            self.assertTrue(defaut.exists())
+            defaut.write_text("n'importe quoi", "utf-8")
+            c = app.Application()
+            self.assertIn("illisible", c.initial({})["alerte_reglages"])
+            c._retenir(projet="TROIS")  # les réglages de la personne restent enregistrés
+            self.assertIn("projet = TROIS", (self.racine / "reglages.ini").read_text("utf-8-sig"))
+            a._retenir(projet="AUTRE")
+            defaut.unlink()
             self.assertEqual(app.Application().initial({})["projet"], "AUTRE")  # le choix de la personne l'emporte
             a.classeur = Classeur(demo.classeur(demo.grille_demo(L), "Equipe A 2026"), "g.xlsx")
             a.choix_onglets({"fixes": ["Equipe A 2026", "Disparu"], "nom": "Equipe A"})
