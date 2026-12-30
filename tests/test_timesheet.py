@@ -1,5 +1,6 @@
 """Lancement : python -m unittest discover tests   (données entièrement fictives)"""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -124,6 +125,34 @@ class Conges(unittest.TestCase):
         p = self.lire([["", "novembre 2026", "", "", "décembre 2026", "", "", ""], ["Nom", 28, 29, 30, 1, 2, 3, 4],
                        ["Zoé", "", "", 1, "C", 1, 1, 1]])
         self.assertEqual(p.etats("Zoé", [date(2026, 11, 30), date(2026, 12, 1)]), ({date(2026, 12, 1): "absent"}, []))
+
+    def test_formes_d_en_tete(self):
+        """Mois, semaines, initiales puis numéros de jour, année entière, colonnes de totaux."""
+        jours = [date(2026, 1, 1) + timedelta(i) for i in range(365)]
+        ini = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
+        absent = date(2026, 12, 15)
+        noms = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+        mois = [noms[d.month - 1] if d.day == 1 else "" for d in jours]
+        fusion = [date(d.year, d.month, 1) for d in jours]
+        semaine, sprints = [ini[d.weekday()] for d in jours], [d - timedelta(d.weekday()) for d in jours]
+        codes = ["C" if d == absent else 1 for d in jours]
+        for entetes in ([mois, semaine, [d.day for d in jours]], [fusion, semaine, [d.day for d in jours]],
+                        [fusion, sprints[:0] + [f"S{d.isocalendar()[1]}" for d in jours], [i[0].upper() for i in semaine], [str(d.day) for d in jours]],
+                        [mois, [f"{ini[d.weekday()]}. {d.day}" for d in jours]], [[f"{d:%d/%m}" for d in jours]],
+                        [[f"{d.day}-{noms[d.month - 1][:4]}." for d in jours if True]], [[f"{d:%d/%m/%y}" for d in jours]],
+                        [semaine, jours]):
+            lignes = [["", "", *e, "", 22, 18] for e in entetes] + [["DEV", "Zoé ROY", *codes, "", 200, 3]]
+            c = Classeur(demo.classeur(lignes, "Equipe 2026"), "g.xlsx")
+            p = Presences(c, ["Equipe 2026"])
+            self.assertEqual(p.etats("Zoé ROY", jours), ({absent: "absent"}, []), entetes[-1][:3])
+
+    def test_mois_mal_places(self):
+        """Douze mois côte à côte au-dessus de 31 jours : rien ne dit de quel mois il s'agit."""
+        lignes = [["", *[date(2026, m, 1) for m in range(1, 13)]], ["Nom", *range(1, 32)], ["Zoé ROY", *[1] * 31]]
+        with self.assertRaises(ErreurConges) as e:
+            self.lire(lignes)
+        self.assertIn("ligne 2, 32 cellules : texte, 1, 2", str(e.exception))
+        self.assertNotIn("Zoé", str(e.exception))
 
     def test_illisible(self):
         with self.assertRaises(ErreurConges):
@@ -346,6 +375,38 @@ class Bout_en_bout(unittest.TestCase):
             self.assertEqual(app.Application().initial({})["lecture_conges"], "classeur_chemin")
             a.classeur_envoye(f.read_bytes(), "g.xlsx")
             self.assertEqual(app.Application().initial({})["lecture_conges"], "")
+
+    def test_fichier_de_reglages(self):
+        config, url = self.racine / "config.json", self.jira.url
+        ini = self.racine / "reglages.ini"
+        faux = dict(disponible=lambda: True, chiffrer=lambda t, u: "chiffré:" + t[::-1], dechiffrer=lambda t, u: t[8:][::-1])
+        with mock.patch.object(app, "CONFIG", config), mock.patch.object(app, "ANCIENNE_CONFIG", self.racine / "rien"), \
+                mock.patch.multiple(coffre, **faux), mock.patch.object(app.sharepoint, "excel_possible", lambda: True):
+            i = app.Application().initial({})
+            self.assertEqual((i["url"], i["lecture_conges"], i["jeton_memorise"]), ("", "", False))
+            texte = ini.read_text("utf-8-sig")
+            for cle, valeur in (("adresse", url + "/"), ("jeton", demo.JETON), ("projet", "demo"), ("lien", "https://e.sharepoint.com/a%20b.xlsm?x=1"),
+                                ("onglet", "Equipe A 2026"), ("codes_absent", "C a rtt")):
+                texte = re.sub(rf"(?m)^{cle} =.*$", lambda m: f"{cle} = {valeur}", texte, count=1)
+            ini.write_text(texte, "utf-8")
+            a = app.Application()
+            i = a.initial({})
+            self.assertEqual((i["url"], i["projet"], i["lien_conges"], i["prefixe_onglets"], i["legende"], i["lecture_conges"], i["jeton_memorise"]),
+                             (url, "DEMO", "https://e.sharepoint.com/a%20b.xlsm?x=1", "Equipe A", {"absent": "C a rtt"}, "sharepoint_excel", True))
+            self.assertNotIn(demo.JETON, ini.read_text("utf-8-sig") + config.read_text("utf-8"))
+            self.assertTrue(a.connexion({"url": url, "jeton": ""})["memorise"])
+            # Modifié pendant que l'application tourne : repris au rechargement, pas écrasé.
+            ini.write_text(ini.read_text("utf-8-sig").replace("projet = DEMO", "projet = AUTRE"), "utf-8-sig")
+            a._retenir(annee="2027")
+            self.assertEqual((a.config["projet"], a.config["annee"]), ("AUTRE", "2027"))
+            # Illisible : signalé, laissé tel quel, réglages précédents conservés.
+            ini.write_text("n'importe quoi", "utf-8")
+            i = a.initial({})
+            self.assertIn("illisible", i["alerte_reglages"])
+            a._retenir(annee="2028")
+            self.assertEqual((ini.read_text("utf-8"), a.config["projet"]), ("n'importe quoi", "AUTRE"))
+            a.oublier({})
+            self.assertNotIn(url, ini.read_text("utf-8-sig") + config.read_text("utf-8"))
 
     def test_prefixe_retenu(self):
         a = app.Application({"url": self.jira.url})

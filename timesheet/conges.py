@@ -13,6 +13,11 @@ from .calendrier import MOIS, lire_date_jira, normaliser
 
 LEGENDE = {"present": ["1"], "absent": ["C", "a"], "demi": ["0,5"]}  # valeurs proposées, modifiables
 DATES_MINI = 5
+PORTEE_MOIS = 10  # lignes possibles entre les mois et les numéros de jour (semaines, sprints, initiales…)
+JOURS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+_SEMAINE = "(?:" + "|".join(f"{j}|{j[:3]}|{j[:2]}|{j[0]}" for j in JOURS) + r")\.?\s*"
+RE_JOUR = re.compile(rf"(?:{_SEMAINE})?(\d\d?)(?:\s*{_SEMAINE})?")
+RE_JOUR_MOIS = re.compile(rf"(?:{_SEMAINE})?(\d\d?)[\s/.-]+(\d\d?|[^\W\d]{{3,}})\.?(?:[\s/.-]+(\d{{4}}|\d\d))?")
 
 
 class ErreurConges(Exception):
@@ -171,54 +176,101 @@ class Classeur:
                     pass
         return None
 
+    @staticmethod
+    def _numero_mois(mot):
+        """1 à 12 pour « janvier », « janv »… ; None si le mot n'en désigne pas un seul."""
+        trouves = [i for i, m in enumerate(MOIS, 1) if len(mot) >= 3 and normaliser(m).startswith(mot)]
+        return trouves[0] if len(trouves) == 1 else None
+
     def _mois(self, v, annee):
         """(année, mois) d'une cellule d'en-tête : date, ou texte « janvier 2026 »."""
         d = self._date(v)
         if d:
             return d.year, d.month
         mots = normaliser(v).split() if isinstance(v, str) else []
-        if mots and len(mots[0]) >= 3:
-            trouves = [i for i, m in enumerate(MOIS, 1) if normaliser(m).startswith(mots[0])]
-            an = next((int(m) for m in mots[1:] if re.fullmatch(r"20\d\d", m)), annee)
-            if len(trouves) == 1 and an:
-                return an, trouves[0]
+        numero = self._numero_mois(mots[0]) if mots else None
+        an = next((int(m) for m in mots[1:] if re.fullmatch(r"20\d\d", m)), annee)
+        return (an, numero) if numero and an else None
+
+    def _ligne_mois(self, ligne, annee):
+        """{colonne: (année, mois)}. Dans « lun mar mer… », « mar » est un mardi, pas le mois de mars."""
+        premiers = {c: (normaliser(v).split() or [""])[0] for c, v in ligne.items() if isinstance(v, str)}
+        semaine = len({m for m in premiers.values() if m in ("lun", "mer", "jeu", "ven", "sam", "dim")}) >= 2
+        return {c: x for c, v in ligne.items()
+                if not (semaine and premiers.get(c) == "mar") and (x := self._mois(v, annee))}
+
+    def _jour(self, v, annee):
+        """Date complète, numéro de jour, ou None : 3, « 3 », « lun. 3 », « 03/01 », « 3-janv. »…"""
+        d = self._date(v)
+        if d:
+            return d
+        if isinstance(v, float):
+            return int(v) if v == int(v) and 1 <= v <= 31 else None
+        t = str(v).strip().lower()
+        if m := RE_JOUR.fullmatch(t):
+            return int(m[1]) if 1 <= int(m[1]) <= 31 else None
+        if m := RE_JOUR_MOIS.fullmatch(t):
+            mois = int(m[2]) if m[2].isdigit() else self._numero_mois(normaliser(m[2]))
+            an = int(m[3]) + (2000 if len(m[3]) == 2 else 0) if m[3] else annee
+            try:
+                return date(an, mois, int(m[1])) if an and mois else None
+            except ValueError:
+                pass
         return None
 
-    def _entete(self, ligne, mois):
-        """{colonne: jour} si la ligne est un en-tête de jours, sinon {}."""
-        dates = {c: d for c, v in ligne.items() if (d := self._date(v))}
-        if len(set(dates.values())) < DATES_MINI and mois:
-            # Numéros de jour (1, 2, 3…) sous une ligne de mois.
-            nums = {c: int(v) for c, v in ligne.items() if isinstance(v, float) and v == int(v) and 1 <= v <= 31}
+    @staticmethod
+    def _plage(dates, ecart):
+        """Plus longue suite de jours croissants, sans trou de plus de ecart jours, ou {}."""
+        suites = [[]]
+        for c in sorted(dates):
+            if suites[-1] and not 0 <= (dates[c] - dates[suites[-1][-1]]).days <= ecart:
+                suites.append([])
+            suites[-1].append(c)
+        plage = {c: dates[c] for c in max(suites, key=lambda s: len({dates[c] for c in s}))}
+        distincts = sorted(set(plage.values()))
+        # Une date par mois ou par semaine : c'est un titre ou un récapitulatif, pas une grille de jours.
+        if len(distincts) < DATES_MINI or (distincts[-1] - distincts[0]).days > 4 * (len(distincts) - 1):
+            return {}
+        return plage
+
+    def _entete(self, ligne, mois, annee):
+        """{colonne: jour} si la ligne est un en-tête de jours, sinon {}. mois : lignes de mois proches."""
+        lus = {c: x for c, v in ligne.items() if (x := self._jour(v, annee))}
+        plage = self._plage({c: x for c, x in lus.items() if isinstance(x, date)}, 31)
+        if plage:
+            return plage
+        nums = {c: x for c, x in lus.items() if isinstance(x, int)}
+        meilleure = {}
+        for m in mois:
             dates = {}
             for c, n in nums.items():
-                avant = [k for k in mois if k <= c]
-                if avant:
-                    try:
-                        dates[c] = date(*mois[max(avant)], n)
-                    except ValueError:
-                        return {}
-        suite = [dates[c] for c in sorted(dates)]
-        distincts = sorted(set(suite))
-        if len(distincts) < DATES_MINI or suite != sorted(suite):
-            return {}
-        # Une date par mois : c'est un titre ou un récapitulatif, pas une grille de jours.
-        return dates if (distincts[-1] - distincts[0]).days <= 4 * (len(distincts) - 1) else {}
+                avant = [k for k in m if k <= c]
+                try:
+                    if avant:
+                        dates[c] = date(*m[max(avant)], n)
+                except ValueError:
+                    pass
+            plage = self._plage(dates, 7)
+            # Presque tous les numéros doivent former une seule suite de jours, sinon les mois sont mal placés.
+            if len(plage) >= 0.9 * len(nums) and len(plage) >= len(meilleure):
+                meilleure = plage
+        return meilleure
 
     def _blocs(self, cellules, annee=None):
         """{textes de la ligne: {jour: [codes]}} en supposant les dates en ligne."""
         lignes = {}
         for (l, c), v in cellules.items():
             lignes.setdefault(l, {})[c] = v
-        res, entete, mois, ligne_mois = {}, {}, {}, -9
+        res, entete, mois = {}, {}, {}
         for l in sorted(lignes):
-            neuf = self._entete(lignes[l], mois if l - ligne_mois <= 3 else {})
-            if neuf:
-                entete = neuf
-                continue
-            m = {c: x for c, v in lignes[l].items() if (x := self._mois(v, annee))}
+            m = self._ligne_mois(lignes[l], annee)
             if m:
-                mois, ligne_mois = m, l
+                mois[l] = m
+            mois = {k: v for k, v in mois.items() if l - k <= PORTEE_MOIS}
+            neuf = self._entete(lignes[l], list(mois.values()), annee)
+            if neuf:
+                entete, mois = neuf, {}
+                continue
             if not entete:
                 continue
             premiere = min(entete)
@@ -232,9 +284,31 @@ class Classeur:
                         b[d].append(lignes[l][c])
         return res
 
+    def _apercu_entetes(self, cellules, annee):
+        """Premières lignes remplies, pour comprendre une grille refusée. Les textes libres (noms) sont masqués."""
+        lignes = {}
+        for (l, c), v in cellules.items():
+            lignes.setdefault(l, []).append((c, v))
+
+        def montrer(v):
+            d = self._date(v)
+            if d:
+                return f"{d:%d/%m/%Y}"
+            if isinstance(v, float):
+                return f"{v:g}"
+            t = " ".join(v.split())
+            connu = self._jour(v, annee) or self._mois(v, annee) or normaliser(t) in {j[:n] for j in JOURS for n in (1, 2, 3, 9)}
+            return f"« {t} »" if connu and len(t) <= 20 else "texte"
+        res = []
+        for l in sorted(l for l, cs in lignes.items() if len(cs) >= DATES_MINI)[:8]:
+            cs = sorted(lignes[l])
+            debut = [montrer(v) for _, v in cs[:9]]
+            res.append(f"- ligne {l + 1}, {len(cs)} cellules : {', '.join(debut)}{'…' if len(cs) > 9 else ''}")
+        return "\n".join(res) or "- aucune ligne d'au moins cinq cellules remplies"
+
     def grille(self, onglets):
         """Fusionne les onglets : {textes de la ligne: {jour: [codes]}}."""
-        total, lus, self.ignores = {}, {}, []
+        total, lus, self.ignores, self.details = {}, {}, [], []
         for o in onglets:
             cel = self.cellules(o)
             an = annee_onglet(o)
@@ -246,10 +320,12 @@ class Classeur:
             bloc = max(droit, tourne, key=poids)
             if not bloc:
                 self.ignores.append(o)
+                self.details.append(f"Début de l'onglet « {o} » :\n{self._apercu_entetes(cel, an)}")
                 continue
             lus[o] = bloc
         if not lus:
-            raise ErreurConges(f"Onglet(s) « {', '.join(onglets)} » : aucune suite de dates reconnue, la grille n'a pas pu être lue.")
+            raise ErreurConges(f"Onglet(s) « {', '.join(onglets)} » : aucune suite de dates reconnue, la grille n'a pas pu être lue.\n"
+                               + "\n".join(self.details))
         annees = {annee_onglet(o) for o in lus}
         for o, bloc in lus.items():
             an = annee_onglet(o)
@@ -268,7 +344,7 @@ class Presences:
     def __init__(self, classeur, onglets, legende=None, correspondances=None):
         self.classeur, self.onglets = classeur, onglets
         self.grille = classeur.grille(onglets)
-        self.ignores = classeur.ignores
+        self.ignores, self.details = classeur.ignores, classeur.details
         self.codes = {}
         for etat, codes in (legende or LEGENDE).items():
             for c in codes:
@@ -365,6 +441,8 @@ class Presences:
     def apercu(self, noms=None):
         """Résumé pour contrôle ; noms : personnes Jira à rapprocher, si elles sont connues."""
         jours = sorted({d for b in self.grille.values() for d in b})
+        if not jours:
+            raise ErreurConges("Les dates de la grille ne correspondent pas à l'année de l'onglet.")
         codes = {}
         blocs = [b for n in noms or [] if (b := self._bloc(n))] or list(self.personnes.values())
         for b in blocs:
@@ -379,5 +457,5 @@ class Presences:
             "codes": [{"code": c, "nombre": n, "sens": self.codes.get(c)}
                       for c, n in sorted(codes.items(), key=lambda x: -x[1])[:20]],
             "modifie": f"{self.classeur.modifie:%d/%m/%Y à %H:%M}" if self.classeur.modifie else None,
-            "lecture": self.classeur.lecture, "ignores": self.ignores,
+            "lecture": self.classeur.lecture, "ignores": self.ignores, "details": self.details,
         }

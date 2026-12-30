@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import socket
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -17,15 +18,17 @@ from pathlib import Path
 if sys.version_info < (3, 9):
     sys.exit("Python 3.9 ou plus récent est nécessaire.")
 
-from timesheet import calcul, coffre, service, sharepoint
+from timesheet import calcul, coffre, reglages, service, sharepoint
 from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant, normaliser
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
+VERSION = "12"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
 ANCIENNE_CONFIG = ICI / "config.json"
+REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
         "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
@@ -51,6 +54,7 @@ class Application:
         self.travail = {"etat": "repos"}
         self.verrou = threading.Lock()
         self.config = dict(VIDE)
+        self.date_reglages, self.alerte_reglages = None, ""
         if demo:
             self.config.update(url=demo["url"], racine=str(ICI / "demo-rapports"))
         else:
@@ -60,13 +64,83 @@ class Application:
                 self.config.update({k: lu[k] for k, v in VIDE.items() if isinstance(lu.get(k), type(v))})
             except (ValueError, OSError, AttributeError):
                 pass
+            self.config["prefixe_onglets"] = self.config["prefixe_onglets"] or self._prefixe(self.config["onglets"])
+            self._relire_reglages()
 
     def _retenir(self, **valeurs):
         """Mémorise les réglages dans le profil de la personne. Le jeton n'y est écrit que chiffré par Windows."""
+        if not self.demo:
+            self._relire_reglages()
         self.config.update(valeurs)
         if not self.demo:
-            CONFIG.parent.mkdir(parents=True, exist_ok=True)
-            CONFIG.write_text(json.dumps(self.config, ensure_ascii=False, indent=2), "utf-8")
+            self._ecrire()
+
+    def _ecrire(self):
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG.write_text(json.dumps(self.config, ensure_ascii=False, indent=2), "utf-8")
+        if not self.alerte_reglages:  # un fichier que la personne est en train de corriger n'est pas écrasé
+            ini = CONFIG.with_name(REGLAGES)
+            reglages.ecrire(ini, {**self.config, **self.config["legende"]})
+            self.date_reglages = ini.stat().st_mtime_ns
+
+    def _relire_reglages(self):
+        """Reprend reglages.ini s'il a été modifié à la main ; le crée s'il manque."""
+        ini = CONFIG.with_name(REGLAGES)
+        try:
+            date = ini.stat().st_mtime_ns
+        except OSError:
+            self.alerte_reglages = ""
+            try:
+                self._ecrire()
+            except OSError:
+                pass  # profil en lecture seule : l'application reste utilisable sans mémoire
+            return
+        if date == self.date_reglages:
+            return
+        self.date_reglages, self.alerte_reglages = date, ""
+        try:
+            lu = reglages.lire(ini)
+        except (reglages.ErreurReglages, OSError) as e:
+            self.alerte_reglages = str(e)
+            return
+        jeton = lu.pop(None)
+        legende = {k: v for k in ("present", "absent", "demi") if (v := lu.pop(k))}
+        lu["url"] = lu["url"].rstrip("/")
+        lu["projet"] = lu["projet"].upper()
+        lu["racine"] = lu["racine"] or VIDE["racine"]
+        lu["prefixe_onglets"] = prefixe_onglet(lu["prefixe_onglets"]) or lu["prefixe_onglets"]
+        avant = dict(self.config)
+        self.config.update(lu, legende=legende)
+        if (lu["url"], lu["utilisateur"]) != (avant["url"], avant["utilisateur"]):
+            self.config.update(jeton="", compte="", droits={})
+        if lu["lien_conges"] and lu["lien_conges"] != avant["lien_conges"]:
+            self.config["lecture_conges"] = "sharepoint_excel" if sharepoint.excel_possible() else "sharepoint_navigateur"
+        elif lu["chemin_conges"] and lu["chemin_conges"] != avant["chemin_conges"]:
+            self.config["lecture_conges"] = "classeur_chemin"
+        if jeton and not lu["url"]:
+            self.alerte_reglages = "Le fichier de réglages contient un jeton mais pas l'adresse de Jira : complétez-la."
+        elif jeton:
+            try:
+                if not coffre.disponible():
+                    raise OSError
+                self.config["jeton"] = coffre.chiffrer(jeton, lu["url"])
+            except OSError:
+                self.alerte_reglages = ("Le jeton du fichier de réglages n'a pas pu être chiffré sur ce poste : retirez-le du fichier "
+                                        "et saisissez-le dans la page.")
+        if self.config != avant or jeton:
+            self._ecrire()
+
+    def ouvrir_reglages(self, _):
+        """Ouvre reglages.ini dans l'éditeur de texte du poste, si possible."""
+        if self.demo:
+            raise ValueError("La démonstration n'a pas de fichier de réglages.")
+        self._relire_reglages()
+        ini = CONFIG.with_name(REGLAGES)
+        if sys.platform == "win32":
+            subprocess.Popen(["notepad.exe", str(ini)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-t", str(ini)])
+        return {"ouvert": sys.platform in ("win32", "darwin")}
 
     def _projets(self, racine):
         try:
@@ -76,8 +150,11 @@ class Application:
             return []
 
     def initial(self, _):
+        if not self.demo:
+            self._relire_reglages()
         visible = {k: v for k, v in self.config.items() if k != "jeton"}
-        return {**visible, "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
+        return {**visible, "version": VERSION, "reglages": "" if self.demo else str(CONFIG.with_name(REGLAGES)),
+                "alerte_reglages": self.alerte_reglages, "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
                 "projets": self._projets(self.config["racine"]), "demo": self.demo,
                 "excel": sharepoint.excel_possible()}
 
@@ -109,7 +186,10 @@ class Application:
 
     def oublier(self, _):
         self.jira, self.assignes = None, (None, {})
+        self.alerte_reglages = ""
         self._retenir(**VIDE)
+        self.alerte_reglages = ""
+        self._ecrire() if not self.demo else None
         return {}
 
     def classeur_chemin(self, q):
@@ -291,7 +371,7 @@ class Application:
         return self.travail
 
 
-ROUTES = {"initial", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "grille", "semaines", "generer", "suivi"}
+ROUTES = {"initial", "ouvrir_reglages", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "grille", "semaines", "generer", "suivi"}
 
 
 class Requete(BaseHTTPRequestHandler):
@@ -391,7 +471,7 @@ def main():
         print("Une autre fenêtre de l'application est déjà ouverte : fermez-la si elle ne sert plus.")
         serveur, _ = creer_serveur(0, infos)
     adresse = f"http://127.0.0.1:{serveur.server_address[1]}/"
-    print(f"Rapport Timesheet : {adresse}\nGardez cette fenêtre ouverte ; Ctrl+C pour arrêter.", flush=True)
+    print(f"Rapport Timesheet, version {VERSION} : {adresse}\nGardez cette fenêtre ouverte ; Ctrl+C pour arrêter.", flush=True)
     if not a.sans_navigateur:
         webbrowser.open(adresse)
     try:

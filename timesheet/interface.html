@@ -26,6 +26,7 @@ button.principal{background:var(--blue);color:#fff}button:disabled{opacity:.55;c
 .choix{display:flex;gap:9px;align-items:baseline;margin:6px 0}
 .msg{margin-top:14px;padding:10px 13px;border-radius:8px;background:var(--soft);overflow-wrap:anywhere;white-space:pre-line}
 .msg:empty{display:none}.msg.erreur{background:var(--errbg);color:var(--err)}.msg.alerte{background:var(--warnbg);color:var(--warn)}
+.resume{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.resume span{overflow-wrap:anywhere;min-width:0}
 .sous{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 details{margin-top:14px}summary{cursor:pointer;color:var(--blue);font-weight:650}
 ul{padding-left:20px;margin:6px 0}li{margin:3px 0;overflow-wrap:anywhere}
@@ -38,19 +39,21 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<header><div><h1>Rapport Timesheet Jira</h1><p>Temps ouvré d’attribution des tickets, pas temps travaillé. Jira et le fichier de congés sont seulement lus.</p></div></header>
+<header><div><h1>Rapport Timesheet Jira</h1><p>Temps ouvré d’attribution des tickets, pas temps travaillé. Jira et le fichier de congés sont seulement lus. <span id="version"></span></p></div></header>
 <main>
 <p class="msg alerte" id="bandeau-demo" hidden>Démonstration : Jira et données fictifs. Les champs sont préremplis.</p>
 
 <form id="f-connexion"><section><h2>1. Connexion à Jira</h2>
+<div class="resume" id="resume-jira" hidden><span></span><button type="button">Modifier</button></div>
+<div id="champs-jira">
 <div class="grille">
 <label class="champ">Adresse de Jira<input id="url" type="url" placeholder="https://jira.exemple.fr" required></label>
 <label class="champ">Jeton d’accès personnel<input id="jeton" type="password" autocomplete="off"></label>
 </div>
 <p class="aide">Dans Jira : votre profil, puis « Jetons d’accès personnels ». <span id="aide-jeton">Le jeton n’est pas enregistré.</span></p>
-<label class="choix" id="zone-memoriser" hidden><input type="checkbox" id="memoriser" checked> Rester connecté sur ce poste (jeton chiffré par Windows)</label>
+<label class="choix" id="zone-memoriser" hidden><input type="checkbox" id="memoriser" checked> Me connecter automatiquement au lancement (jeton chiffré par Windows)</label>
 <details><summary>Mon Jira n’accepte pas les jetons</summary><label class="champ" style="margin-top:10px">Identifiant Jira<input id="utilisateur" autocomplete="off"></label><p class="aide">Si l’identifiant est rempli, le champ « Jeton » est utilisé comme mot de passe.</p></details>
-<div class="actions"><button class="principal">Se connecter</button><button type="button" id="oublier" hidden>Oublier mes informations</button></div><div class="msg" id="m-connexion" role="status"></div>
+<div class="actions"><button class="principal">Se connecter</button><button type="button" id="oublier" hidden>Oublier mes informations</button></div></div><div class="msg" id="m-connexion" role="status"></div>
 </section></form>
 
 <section><h2>2. Projet et période</h2>
@@ -59,16 +62,18 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <label class="champ">Mois<select id="mois"><option value="">Choisir…</option></select></label>
 <label class="champ">Année<input id="annee" type="number" min="2000" max="2100"></label>
 </div>
-<label class="champ" style="margin-top:14px">Dossier « Rapports »<input id="racine"></label>
 <fieldset style="border:0;padding:0;margin:14px 0 0"><legend style="font-weight:650">Tickets à inclure</legend>
 <label class="choix"><input type="radio" name="portee" value="moi" checked> <span>Mes tickets uniquement<span id="moi"></span></span></label>
 <label class="choix"><input type="radio" name="portee" value="equipe" disabled> Toute l’équipe</label>
 <p class="aide" id="aide-portee">Réservé aux administrateurs du projet dans Jira.</p>
 <div class="actions" id="zone-droits" style="margin-top:8px" hidden><button type="button" id="reverifier">Revérifier mon profil</button></div></fieldset>
-<p class="aide">Pour compléter des rapports existants, indiquez le dossier qui contient déjà <code>Timesheet/PROJET/AAAA-MM/</code>.</p>
+<details><summary>Dossier des rapports</summary><label class="champ" style="margin-top:10px">Dossier « Rapports »<input id="racine"></label>
+<p class="aide">Pour compléter des rapports existants, indiquez le dossier qui contient déjà <code>Timesheet/PROJET/AAAA-MM/</code>.</p></details>
 </section>
 
 <section><h2>3. Congés</h2>
+<div class="resume" id="resume-conges" hidden><span></span><button type="button">Modifier</button></div>
+<div id="champs-conges">
 <label class="choix"><input type="radio" name="conges" value="oui" checked> J’ai le fichier de congés</label>
 <label class="choix"><input type="radio" name="conges" value="non"> Le fichier n’est pas disponible</label>
 <div id="avec">
@@ -93,6 +98,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="actions"><button type="button" id="verifier-grille">Vérifier la grille</button></div>
 </div></div>
 <div id="sans" hidden><label class="champ" style="margin-top:12px">Pourquoi ? Ce motif figurera dans le rapport.<input id="motif-sans" placeholder="Fichier SharePoint inaccessible"></label></div>
+</div>
 <div class="msg" id="m-conges" role="status"></div>
 </section>
 
@@ -109,6 +115,13 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="actions"><button type="button" class="principal" id="generer">Générer le rapport</button></div></div>
 <div class="msg" id="m-generer" role="status"></div>
 <div id="resultat"></div>
+</section>
+
+<section id="zone-reglages" hidden><h2>Fichier de réglages</h2>
+<p class="aide" style="margin-top:0">Connexion, fichier de congés, onglet et codes y sont enregistrés. Seul ce qui manque est demandé dans cette page. Après une modification, enregistrez le fichier puis rechargez la page.</p>
+<p class="aide"><code id="chemin-reglages"></code></p>
+<div class="actions" style="margin-top:10px"><button type="button" id="ouvrir-reglages">Ouvrir le fichier de réglages</button></div>
+<div class="msg" id="m-reglages" role="status"></div>
 </section>
 </main>
 <script>
@@ -141,9 +154,28 @@ async function api(action, corps, entetes = {}) {
 }
 async function pendant(bouton, zone, action) {
   if (bouton) bouton.disabled = true;
-  try { await action(); } catch (e) { message(zone, e.message, 'erreur'); }
+  try { await action(); } catch (e) {
+    message(zone, e.message, 'erreur');
+    if (zone === 'm-connexion') deplier('jira');
+    if (zone === 'm-conges') deplier('conges');
+  }
   if (bouton) bouton.disabled = false;
 }
+
+// Une étape déjà réglée est résumée en une ligne ; elle se rouvre sur « Modifier », ou seule en cas de problème.
+function replier(etape, texte) {
+  $('resume-' + etape).firstChild.textContent = texte;
+  $('resume-' + etape).hidden = false; $('champs-' + etape).hidden = true;
+}
+function deplier(etape) { $('resume-' + etape).hidden = true; $('champs-' + etape).hidden = false; }
+['jira', 'conges'].forEach(e => $('resume-' + e).lastChild.addEventListener('click', () => {
+  deplier(e);
+  if (e === 'conges' && !$('zone-grille').hidden && $('onglets').querySelector(':checked')) $('verifier-grille').click();
+}));
+$('ouvrir-reglages').addEventListener('click', ev => pendant(ev.target, 'm-reglages', async () => {
+  const r = await api('ouvrir_reglages');
+  message('m-reglages', r.ouvert ? 'Le fichier est ouvert dans une autre fenêtre.' : 'Ouvrez ce fichier avec un éditeur de texte.');
+}));
 
 $('f-connexion').addEventListener('submit', ev => {
   ev.preventDefault();
@@ -153,15 +185,30 @@ function etatJeton(memorise) {
   $('jeton').placeholder = memorise ? 'Jeton mémorisé' : '';
   if (memorise) $('jeton').value = '';
 }
-function connecter(bouton) {
+let essai = 0;  // un essai plus récent annule les relances automatiques du précédent
+function connecter(bouton, relances = 0) {
+  const n = ++essai;
   message('m-connexion', 'Connexion…');
   return pendant(bouton, 'm-connexion', async () => {
+    try { await ouvrirJira(); } catch (e) {
+      // VPN pas encore actif au lancement : on réessaie. Un jeton refusé, lui, n'est jamais renvoyé en boucle.
+      if (!relances || !/injoignable|redirige/.test(e.message)) throw e;
+      message('m-connexion', e.message + ' Nouvel essai automatique dans 15 secondes.', 'alerte');
+      setTimeout(async () => {
+        if (n !== essai) return;
+        await connecter(null, relances - 1);
+        if ($('moi').textContent && !$('zone-grille').hidden && $('onglets').querySelector(':checked')) $('verifier-grille').click();
+      }, 15000);
+    }
+  });
+}
+async function ouvrirJira() {
     const r = await api('connexion', {url: $('url').value, jeton: $('jeton').value, utilisateur: $('utilisateur').value, memoriser: $('memoriser').checked});
     etatJeton(r.memorise);
     $('moi').textContent = ' (' + r.nom + ')';
-    message('m-connexion', 'Connexion établie : ' + r.nom + '.' + (r.alerte ? ' ' + r.alerte : ''), r.alerte ? 'alerte' : '');
+    message('m-connexion', 'Connexion établie : ' + r.nom + '.' + (r.alerte ? ' ' + r.alerte : r.memorise ? ' Elle sera automatique au prochain lancement.' : ''), r.alerte ? 'alerte' : '');
+    if (r.memorise && !r.alerte) replier('jira', $('url').value);
     await verifierDroits();
-  });
 }
 $('oublier').addEventListener('click', ev => {
   if (!confirm('Effacer le jeton et les réglages mémorisés sur ce poste ? Vos rapports sont conservés.')) return;
@@ -198,7 +245,7 @@ async function choisirOnglets() {
   } else if (r.onglets) {
     $('aide-onglets').textContent = 'Cochez l’onglet de l’année : les suivants seront choisis automatiquement.';
   }
-  if (cases.some(c => c.checked)) $('verifier-grille').click();
+  if (cases.some(c => c.checked)) $('verifier-grille').click(); else deplier('conges');
 }
 ['mois', 'annee'].forEach(id => $(id).addEventListener('change', () => pendant(null, 'm-conges', choisirOnglets)));
 $('fichier').addEventListener('change', () => {
@@ -266,9 +313,19 @@ $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conge
   ongletsMemorises = q.onglets;
   const inconnus = r.codes.some(c => !c.sens);
   message('m-conges', '', inconnus ? 'alerte' : '');
+  // Étape repliée : elle le reste si tout est en ordre.
+  if (!$('resume-conges').hidden) {
+    const tous = !r.personnes || r.personnes.every(p => p.trouve);
+    if (inconnus || !tous || r.ignores.length || !$('echec-excel').hidden) deplier('conges'); else {
+      const manque = $('aide-onglets').textContent.match(/Introuvable.*/);
+      replier('conges', 'Onglets : ' + q.onglets.join(', ') + '.' + (manque ? ' ' + manque[0] : ''));
+      $('m-conges').append(el('div', (r.lecture ? `Classeur ${r.lecture}. ` : 'Classeur lu. ') + (r.personnes ? `${r.personnes.length} personne(s) Jira, toutes retrouvées dans la grille.` : '')));
+      return;
+    }
+  }
   $('m-conges').append(
     el('div', `Dates du ${r.du} au ${r.au}. ` + (r.lecture ? `Classeur ${r.lecture}. ` : '') + (r.modifie ? `Classeur enregistré le ${r.modifie}.` : r.lecture ? '' : 'Date d’enregistrement inconnue.')),
-    ...(r.ignores.length ? [el('p', 'Sans grille de dates, ignoré : ' + r.ignores.join(', ') + '.')] : []),
+    ...(r.ignores.length ? [el('p', 'Sans grille de dates, ignoré : ' + r.ignores.join(', ') + '.\n' + r.details.join('\n'))] : []),
     ...personnes(r),
     ...liste('Codes trouvés en semaine', r.codes.map(c => `${c.code} : ${sens[c.sens] || 'hors légende, ne sera pas déduit'} (${c.nombre} fois)`)));
 }));
@@ -357,8 +414,9 @@ api('initial').then(async c => {
   for (const [k, id] of [['present', 'l-present'], ['absent', 'l-absent'], ['demi', 'l-demi']]) if (k in c.legende) $(id).value = c.legende[k];
   $('lien').value = c.lien_conges; $('sp-excel').hidden = !c.excel;
   $('aide-lien').textContent = (c.excel ? 'Excel ouvre le classeur en lecture seule avec votre compte Microsoft. S’il échoue, le navigateur prend le relais.' : 'Le navigateur utilise votre session Microsoft.') + ' Au prochain lancement, le classeur sera relu automatiquement.';
+  $('version').textContent = 'Version ' + c.version + '.';
   $('url').value = c.url; $('racine').value = c.racine;
-  $('utilisateur').value = c.utilisateur; $('projet').value = c.projet; $('mois').value = c.mois; $('annee').value = c.annee;
+  $('utilisateur').value = c.utilisateur; $('projet').value = c.projet; $('mois').value = c.mois || new Date().getMonth() + 1; $('annee').value = c.annee || new Date().getFullYear();
   $('exclusions').value = c.exclusions; $('dossier').value = c.dossier_conges;
   porteeVoulue = c.portee === 'equipe' ? 'equipe' : 'moi';
   Object.entries(c.correspondances).forEach(([k, v]) => correspondances.set(k, v));
@@ -369,9 +427,13 @@ api('initial').then(async c => {
     $('bandeau-demo').hidden = false; $('local').open = true;
     $('jeton').value = c.demo.jeton; $('projet').value = c.demo.projet; $('mois').value = c.demo.mois; $('annee').value = c.demo.annee; $('chemin').value = c.demo.conges;
   }
+  if (c.reglages) { $('zone-reglages').hidden = false; $('chemin-reglages').textContent = c.reglages; }
+  if (c.alerte_reglages) message('m-reglages', c.alerte_reglages, 'alerte');
+  if (c.url && c.jeton_memorise) replier('jira', c.url);
+  if (c.lecture_conges) replier('conges', c.lecture_conges === 'classeur_chemin' ? c.chemin_conges : 'Classeur SharePoint enregistré');
   // Jira d'abord : ses noms servent à contrôler la grille.
   await verifierDroits();  // profil conservé, affiché avant même la connexion
-  if (c.jeton_memorise) await connecter();
+  if (c.jeton_memorise) await connecter(null, 20);
   const bouton = {sharepoint_excel: 'sp-excel', sharepoint_navigateur: 'sp-nav', classeur_chemin: 'lire-chemin'}[c.lecture_conges];
   if (bouton && !$(bouton).hidden && $('zone-grille').hidden && !$('avec').hidden) $(bouton).click();
 }).catch(e => message('m-connexion', e.message, 'erreur'));

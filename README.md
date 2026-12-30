@@ -66,7 +66,10 @@ Avant d'écrire, l'application compare les deux formats et vérifie que les arch
 - Jira ne reçoit que des requêtes de lecture (GET) ; le classeur de congés n'est jamais modifié.
 - Les réglages (adresse de Jira, projet, période, dossier, lien et onglets des congés, exclusions, noms rapprochés de la grille) sont mémorisés
   dans votre profil : `%APPDATA%\timesheet-jira\config.json` sous Windows. Ils survivent aux mises à jour de l'application.
-- Le jeton n'est mémorisé que si « Rester connecté sur ce poste » est coché, et seulement sous Windows : il est chiffré par Windows
+- `reglages.ini`, dans le même dossier, est fait pour être modifié à la main : connexion à Jira, projet, classeur de congés, onglet et codes,
+  dossier des rapports. « Ouvrir le fichier de réglages » l'ouvre depuis la page. Seul ce qui y manque est demandé. Un jeton écrit dans ce
+  fichier est chiffré par Windows puis retiré du fichier à la lecture suivante.
+- Le jeton n'est mémorisé que si « Me connecter automatiquement au lancement » est coché, et seulement sous Windows : il est chiffré par Windows
   et lisible uniquement depuis votre session. Le contenu du fichier de congés n'est jamais enregistré.
 - Le profil conservé est réutilisé pendant 30 jours sans interroger Jira. « Revérifier mon profil » l'actualise tout de suite. Il est
   effacé si l'adresse de Jira ou le compte change.
@@ -79,7 +82,8 @@ Avant d'écrire, l'application compare les deux formats et vérifie que les arch
 - Le contrôle du droit d'administrateur est fait par l'application, sur le poste de la personne. Il ne remplace pas les droits
   Jira : quelqu'un qui peut consulter les tickets de l'équipe dans Jira le peut toujours, sans passer par l'application.
 - Jira Data Center ou Server (API v2) uniquement, pas Jira Cloud.
-- La grille doit contenir de vraies dates en ligne ou en colonne, avec les noms en regard.
+- La grille doit contenir les jours en ligne ou en colonne, avec les noms en regard : dates complètes, ou numéros de jour sous les
+  mois. Si elle n'est pas reconnue, l'application affiche le début de l'onglet, textes masqués.
 - Un Epic situé dans un autre projet n'est pas lu ; seule sa clé est affichée.
 
 ## En cas de problème
