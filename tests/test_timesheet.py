@@ -466,10 +466,12 @@ class Bout_en_bout(unittest.TestCase):
             return DT(2026, 12, jour, h)
         q = {"projet": "DEMO", "lundi": "2026-12-07"}
         vrai, demandes = Jira.chercher, []
-        with mock.patch.dict(demo.PERSONNES, {"z": "Zoé ROUX", "v": "Victor VIEUX"}):
-            self.serveur.RequestHandlerClass.tickets = [
-                demo.ticket("DEMO-30", "Repris", j(7), [(j(7, 10), "assignee", "z"), (j(15), "assignee", "b")]),
-                demo.ticket("DEMO-31", "Ancien", j(1), [(j(2), "assignee", "a")], qui="v")]
+        noms = mock.patch.dict(demo.PERSONNES, {"z": "Zoé ROUX", "v": "Victor VIEUX"})
+        noms.start()
+        self.addCleanup(noms.stop)
+        self.serveur.RequestHandlerClass.tickets = [
+            demo.ticket("DEMO-30", "Repris", j(7), [(j(7, 10), "assignee", "z"), (j(15), "assignee", "b")]),
+            demo.ticket("DEMO-31", "Ancien", j(1), [(j(2), "assignee", "a")], qui="v")]
 
         def ouvrir():
             a = app.Application({"url": self.jira.url})
@@ -487,12 +489,19 @@ class Bout_en_bout(unittest.TestCase):
                 a = ouvrir()
                 r = a.equipe(q)
                 self.assertEqual(([p["nom"] for p in r["personnes"]], r["souci"]), (noms, souci))
-            self.assertIn('assignee CHANGED AFTER "2026-12-06 00:00"', demandes[1])
+            self.assertTrue([d for d in demandes if 'assignee CHANGED AFTER "2026-12-06 00:00"' in d])
             refuser = ""
             a = ouvrir()
             a.equipe(q)
             r = a.semaine({**q, "personne": "z"})
             self.assertEqual([t["cle"] for e in r["epics"] for t in e["tickets"]], ["DEMO-30"])
+            self.assertEqual((a.lus["z"]["jql"], a.config["identifiants"]["z"]), ('"zoé roux"', "zoé roux"))  # sans lire tout le projet
+            # Identifiant refusé par Jira : lecture de tout le projet, même résultat.
+            b = ouvrir()
+            b.equipe(q)
+            with mock.patch.object(Jira, "login", lambda *a: ""):
+                self.assertEqual(b.semaine({**q, "personne": "z"})["epics"], r["epics"])
+            self.assertIn("*", b.lus)
             # Le rapport d'équipe complète aussi la liste, à lui seul.
             a = ouvrir()
             a._executer(service.Demande("DEMO", 2026, 12, self.racine, presences=self.presences), self.jira)

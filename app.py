@@ -25,7 +25,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "28"
+VERSION = "29"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -481,6 +481,8 @@ class Application:
                 l.update(seuil=min(seuil, l["seuil"]), quand=ici, complet=l["complet"] and complet)
                 return l
         login = self.config["identifiants"].get(qui, "")
+        if qui and not login and (login := client.login(qui)):  # plus aucun ticket à son nom : identifiant demandé une seule fois
+            self._retenir(identifiants={**self.config["identifiants"], qui: login})
         # Sans identifiant utilisable dans une recherche, tout le projet est lu.
         jql = "currentUser()" if not qui else json.dumps(login, ensure_ascii=False) if login else None
         bruts, complet = semaine.lire(client, projet, champs, seuil, jql)
@@ -536,7 +538,10 @@ class Application:
         self._exiger_admin(projet, "La semaine d'une autre personne est réservée")
         souci = ""
         if not q.get("connues"):
-            # Assignés actuels, sans historique, puis personnes dont les tickets ont été réattribués depuis.
+            fil = ThreadPoolExecutor(1)
+            reattribues = fil.submit(semaine.reattribues, self.jira, projet, debut(lundi))
+            fil.shutdown(wait=False)
+            # Assignés actuels, sans historique, et en même temps personnes dont les tickets ont été réattribués depuis.
             try:
                 tickets, _ = self.jira.chercher(
                     f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{debut(lundi) - calcul.FENETRE:%Y-%m-%d %H:%M}" '
@@ -553,7 +558,7 @@ class Application:
                 self._retenir(identifiants={**self.config["identifiants"], **logins})
             if not souci:
                 try:
-                    anciens = semaine.anciens(self.jira, projet, debut(lundi), self.config["identifiants"])
+                    anciens = semaine.anciens(reattribues.result(), debut(lundi), self.config["identifiants"])
                     self._retenir_equipe(projet, {i: n for i, n in anciens.items() if i not in self.compte["ids"]})
                 except ErreurJira as e:
                     souci = str(e)

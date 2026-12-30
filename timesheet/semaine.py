@@ -66,8 +66,8 @@ def personnes(bruts, seuil):
             calcul.lire_ticket(b, {"epic": None, "sprint": None}, alias).attributions if s.id and s.fin > seuil}
 
 
-def anciens(client, projet, depuis, logins):
-    """{identifiant: nom} des personnes dont un ticket a été réattribué depuis cette date : son attribution actuelle ne les montre plus."""
+def reattribues(client, projet, depuis):
+    """Tickets réattribués depuis cette date : leur attribution actuelle ne montre plus toutes les personnes concernées."""
     try:
         bruts, _ = client.chercher(f'project = "{projet}" AND assignee CHANGED AFTER "{depuis - timedelta(1):%Y-%m-%d %H:%M}" ORDER BY key ASC',
                                    ["assignee"], historique=True)
@@ -77,6 +77,11 @@ def anciens(client, projet, depuis, logins):
         # Recherche dans l'historique refusée par cette instance : tous les tickets modifiés depuis.
         bruts, _ = client.chercher(f'project = "{projet}" AND updated >= "{depuis - timedelta(1):%Y-%m-%d %H:%M}" ORDER BY key ASC',
                                    ["assignee"], historique=True)
+    return bruts
+
+
+def anciens(bruts, depuis, logins):
+    """{identifiant: nom} des personnes que ces tickets ont eues à partir de cette date."""
     alias = {**{login: cle for cle, login in logins.items()}, **calcul.alias_personnes(bruts)}
     return {alias.get(i, i): nom or i for b in bruts for h in (b.get("changelog") or {}).get("histories", [])
             if calcul.lire_date_jira(h["created"]) > depuis for x in h.get("items", []) if x.get("field") == "assignee"

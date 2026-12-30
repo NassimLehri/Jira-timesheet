@@ -118,6 +118,8 @@ class FauxJira(BaseHTTPRequestHandler):
             return self._rep(200, {"permissions": {"ADMINISTER_PROJECTS": {"havePermission": self.admin}}})
         if chemin == "project/DEMO":
             return self._rep(200, {"name": "Projet de démonstration"})
+        if chemin == "user" and q.get("key") in PERSONNES:
+            return self._rep(200, {"key": q["key"], "name": PERSONNES[q["key"]].lower(), "displayName": PERSONNES[q["key"]]})
         if chemin == "status":
             return self._rep(200, [{"id": i, "name": n, "statusCategory": {"key": {"1": "new", "4": "done"}.get(i, "indeterminate")}}
                                    for n, i in STATUTS.items()])

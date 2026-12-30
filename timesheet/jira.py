@@ -116,6 +116,13 @@ class Jira:
             raise ErreurJira("Jira n'a pas indiqué l'identifiant du compte connecté.")
         return {"nom": m.get("displayName") or m.get("name") or m["key"], "ids": ids}
 
+    def login(self, cle):
+        """Identifiant de connexion d'un compte, attendu par les recherches ; vide si Jira ne le donne pas."""
+        try:
+            return self.get("user", key=cle).get("name") or ""
+        except ErreurJira:
+            return ""
+
     def administre(self, cle):
         """Vrai si le compte connecté a la permission « Administrer les projets » sur ce projet."""
         droits = self.get("mypermissions", projectKey=cle).get("permissions", {})
