@@ -12,19 +12,19 @@ import sys
 import threading
 import urllib.parse
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 if sys.version_info < (3, 9):
     sys.exit("Python 3.9 ou plus récent est nécessaire.")
 
-from timesheet import calcul, coffre, reglages, service, sharepoint
+from timesheet import calcul, coffre, reglages, semaine, service, sharepoint
 from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant, normaliser
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "20"
+VERSION = "21"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -42,6 +42,7 @@ VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports
 # Réglages enregistrés dans reglages.ini : config.json ne les répète pas.
 DANS_REGLAGES = {c[2] for c in reglages.CHAMPS} & set(VIDE) | {"legende"}
 VALIDITE_DROITS = timedelta(days=30)
+VALIDITE_SEMAINE = timedelta(minutes=5)
 TAILLE_MAX = 60 * 1024 * 1024
 ERREURS = (service.ErreurRapport, ErreurJira, ErreurConges, ValueError, OSError)
 
@@ -57,6 +58,8 @@ class Application:
         self.jira = self.compte = self.classeur = None
         self.fichiers = {}
         self.assignes = None, {}
+        self.lus = self.presences_lues = None  # dernière lecture pour « Ma semaine »
+        self.verrou_semaine = threading.Lock()
         self.travail = {"etat": "repos"}
         self.verrou = threading.Lock()
         self.config = dict(VIDE)
@@ -419,6 +422,49 @@ class Application:
         nom = self.jira.projet(d.projet)
         return {"projet": nom, "dossier": str(d.dossier), "semaines": service.etat_semaines(d, maintenant())["semaines"]}
 
+    def semaine(self, q):
+        """« Ma semaine » : tickets du compte connecté, jour par jour. Rien n'est écrit."""
+        projet = q.get("projet", "").strip().upper()
+        if not self.jira:
+            raise ErreurJira("Connectez-vous d'abord à Jira.")
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]+", projet):
+            raise ErreurJira("Indiquez la clé du projet dans les réglages.")
+        ici = maintenant()
+        jour = date.fromisoformat(q["lundi"]) if q.get("lundi") else ici.date()
+        lundi = jour - timedelta(jour.weekday())
+        if debut(lundi) > ici:
+            raise ValueError("Cette semaine n'a pas encore commencé.")
+        client, compte = self.jira, self.compte
+        with self.verrou_semaine:
+            seuil = min(ici, debut(lundi + timedelta(7))) - calcul.FENETRE - timedelta(1)
+            l = self.lus
+            if q.get("forcer") or not l or l["qui"] != (client, projet) or l["seuil"] > seuil or ici - l["quand"] > VALIDITE_SEMAINE:
+                champs = client.champs()
+                bruts, complet = semaine.lire(client, projet, champs, seuil)
+                if not bruts:
+                    client.projet(projet)  # une clé erronée donne une erreur claire plutôt qu'une semaine vide
+                l = self.lus = {"qui": (client, projet), "seuil": seuil, "quand": ici, "bruts": bruts, "complet": complet,
+                                "champs": champs, "cats": semaine.categories(client)}
+            try:
+                presences, souci = self._presences_semaine(q, lundi), ""
+            except ErreurConges as e:
+                presences, souci = None, str(e)
+            res = semaine.vue(client, projet, compte, lundi, ici, l["bruts"], l["complet"], l["champs"], l["cats"], presences)
+        if self.config["projet"] != projet:
+            self._retenir(projet=projet)
+        return {**res, "souci_conges": souci, "lu": f"{l['quand']:%H:%M}"}
+
+    def _presences_semaine(self, q, lundi):
+        if not self.classeur or q.get("sans_conges"):
+            return None
+        onglets = self.onglets({"annee": lundi.year, "mois": lundi.month})["onglets"]
+        if not onglets:
+            return None
+        cle = (id(self.classeur), json.dumps([onglets, q.get("legende"), q.get("correspondances"), q.get("colonne"), q.get("ligne")]))
+        if not self.presences_lues or self.presences_lues[0] != cle:
+            self.presences_lues = cle, self._presences({**q, "onglets": onglets})
+        return self.presences_lues[1]
+
     def generer(self, q):
         if not self.jira:
             raise ErreurJira("Connectez-vous d'abord à Jira.")
@@ -453,7 +499,7 @@ class Application:
         return self.travail
 
 
-ROUTES = {"initial", "ouvrir_reglages", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "choix_onglets", "grille", "semaines", "generer", "suivi"}
+ROUTES = {"initial", "semaine", "ouvrir_reglages", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "choix_onglets", "grille", "semaines", "generer", "suivi"}
 
 
 class Requete(BaseHTTPRequestHandler):

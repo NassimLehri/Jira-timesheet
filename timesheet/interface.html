@@ -8,9 +8,50 @@
 :root{--ink:#172b3a;--muted:#526574;--line:#d6e0e7;--champ:#8fa2ae;--paper:#f3f6f8;--blue:#123c5a;--teal:#176e73;--soft:#eaf3f4;--warn:#7a3a05;--warnbg:#fdf3e4;--err:#96211c;--errbg:#fcecea}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-header{background:var(--blue);color:#fff;padding:22px 20px}
-header>div,main{max-width:860px;margin:0 auto}
-h1{font-size:1.55rem;line-height:1.2;margin:0}header p{margin:6px 0 0;opacity:.88}
+header{background:var(--blue);color:#fff;padding:14px 20px 0}
+header>div{max-width:1180px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 34px}
+main>div{max-width:860px;margin:0 auto}main>#vue-semaine{max-width:1180px}
+h1,h2,.titre,.heures b,.jour b{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif}
+h1{font-size:1.2rem;line-height:1.2;margin:0;padding-bottom:13px}
+nav{display:flex;gap:4px}
+nav button{border:0;border-radius:8px 8px 0 0;background:transparent;color:#fff;padding:9px 16px 11px}
+nav button:hover{background:rgba(255,255,255,.14)}nav button[aria-selected=true]{background:var(--paper);color:var(--blue)}
+nav .point{display:inline-block;margin-left:8px;padding:0 7px;border-radius:9px;background:#ffd27a;color:#4a2b00;font-size:.75rem}
+#version{margin-left:auto;padding-bottom:14px;font-size:.85rem;opacity:.85}
+.barre{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.barre .titre{font-size:1.6rem;line-height:1.2;font-weight:600;margin:0 10px;color:var(--ink)}
+.barre .fin{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px}
+.pas{padding:7px 13px;font-size:1.15rem;line-height:1.2}
+.phrase{font-size:1.08rem;margin:14px 0 18px;max-width:72ch}
+.frise{background:#fff;border:1px solid var(--line);border-radius:6px;transition:opacity .15s}.frise.attente{opacity:.45}
+.rang{display:grid;grid-template-columns:minmax(210px,31%) minmax(0,1fr) 140px;align-items:stretch}
+.jours{position:sticky;top:0;z-index:2;background:#fff;border-bottom:2px solid var(--ink);border-radius:6px 6px 0 0}
+.cases{display:grid;grid-template-columns:repeat(5,1fr)}
+.jour{padding:9px 8px 7px;border-left:1px solid var(--line);font-size:.8rem;line-height:1.25;color:var(--muted);min-width:0}
+.jour b{display:block;font-size:1rem;color:var(--ink)}.jour.auj{background:#fff3d6}.jour.auj b{color:#6b4300}
+.rang>.lib{padding:9px 14px;min-width:0}.rang>.heures{padding:9px 14px;text-align:right;font-size:.8rem;color:var(--muted);line-height:1.3}
+.heures b{display:block;font-size:1.05rem;color:var(--ink);font-weight:600}
+.epic{background:#f0f4f7;box-shadow:inset 6px 0 var(--ton);border-top:1px solid var(--line)}
+.epic .lib{grid-column:1/3;align-self:center;display:flex;gap:10px;align-items:baseline;font-weight:650;border-left:6px solid transparent}
+.epic .lib small{font-weight:400;color:var(--muted)}
+details.ticket{margin:0;border-top:1px solid var(--line)}
+details.ticket>summary{list-style:none;color:inherit;font-weight:400}details.ticket>summary::-webkit-details-marker{display:none}
+details.ticket>summary:hover{background:#f8fafb}details.ticket[open]>summary{background:#f8fafb}
+.ticket .lib{border-left:6px solid var(--ton)}
+.ticket .lib span{display:block;font-size:.93rem;line-height:1.35;overflow-wrap:anywhere}
+.ticket a{color:var(--blue);font-weight:650}
+.piste{position:relative;min-height:46px;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 20%)}
+.vide{position:absolute;top:0;bottom:0;width:20%;background:repeating-linear-gradient(135deg,#e9eef1 0 5px,#f8fafb 5px 10px)}
+.vide.futur{background:#f8fafb}
+.bloc{position:absolute;top:50%;height:26px;margin-top:-13px;border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.76rem;line-height:24px;padding:0 6px;border:1px solid var(--ton);background:#fff;color:var(--ink);min-width:3px}
+.bloc.actif{background:var(--ton);color:#fff;font-weight:600}.bloc.mince{padding:0}
+.plus{padding:4px 14px 14px 20px;font-size:.92rem;border-left:6px solid var(--ton)}.plus p{margin:6px 0}.plus ul{list-style:none;padding:0}
+.plus li span{display:inline-block;min-width:8.5em;color:var(--muted)}
+.legende{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 0;color:var(--muted);font-size:.88rem}
+.legende i{display:inline-block;width:22px;height:12px;border:1px solid var(--blue);border-radius:2px;margin-right:7px;vertical-align:-1px}.legende i.plein{background:var(--blue)}
+nav button{white-space:nowrap}#voir-semaine{margin-top:14px}.rien{padding:34px 20px;text-align:center}
+@media(max-width:760px){nav{order:3;flex-basis:100%}nav button{padding:9px 11px 11px;font-size:.92rem}#version{padding-bottom:0}h1{padding-bottom:6px}.rang{grid-template-columns:minmax(0,1fr) 132px}.rang>.cases,.rang>.piste{grid-column:1/-1;grid-row:2}.jours>.lib,.jours>.heures{display:none}.epic .lib{grid-column:1}.bloc{font-size:.68rem;padding:0 3px}.jour{padding:7px 5px;font-size:.7rem}.barre .fin{margin-left:0}.barre .titre{flex-basis:100%;order:-1;margin:0 0 4px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 main{padding:22px 20px 70px}
 section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:16px}
 h2{font-size:1.15rem;color:var(--blue);margin:0 0 12px}
@@ -39,11 +80,52 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<header><div><h1>Rapport Timesheet Jira</h1><p>Temps ouvré d’attribution des tickets, pas temps travaillé. Jira et le fichier de congés sont seulement lus. <span id="version"></span></p></div></header>
+<header><div><h1>Timesheet Jira</h1>
+<nav role="tablist" aria-label="Écrans"><button type="button" role="tab" id="t-semaine" aria-controls="vue-semaine">Ma semaine</button><button type="button" role="tab" id="t-rapport" aria-controls="vue-rapport">Rapport du mois</button><button type="button" role="tab" id="t-reglages" aria-controls="vue-reglages">Réglages<span class="point" id="point" hidden>à compléter</span></button></nav>
+<span id="version"></span></div></header>
 <main>
 <p class="msg alerte" id="bandeau-demo" hidden>Démonstration : Jira et données fictifs. Les champs sont préremplis.</p>
 
-<form id="f-connexion"><section><h2>1. Connexion à Jira</h2>
+<div id="vue-semaine" role="tabpanel" aria-labelledby="t-semaine" hidden>
+<div class="barre"><button type="button" class="pas" id="s-avant" aria-label="Semaine précédente">‹</button><button type="button" class="pas" id="s-apres" aria-label="Semaine suivante">›</button>
+<h2 class="titre" id="s-titre" aria-live="polite"></h2>
+<div class="fin"><button type="button" id="s-actuelle">Cette semaine</button><button type="button" id="s-relire">Relire Jira</button><button type="button" class="principal" id="s-copier">Copier ma semaine</button></div></div>
+<p class="phrase" id="s-phrase"></p>
+<div class="msg" id="m-semaine" role="status"></div>
+<div class="frise" id="s-frise" hidden></div>
+<div id="s-pied"></div>
+</div>
+<div id="vue-rapport" role="tabpanel" aria-labelledby="t-rapport" hidden>
+<section><h2>Rapport à produire</h2>
+<div class="grille">
+<label class="champ">Mois<select id="mois"><option value="">Choisir…</option></select></label>
+<label class="champ">Année<input id="annee" type="number" min="2000" max="2100"></label>
+</div>
+<fieldset style="border:0;padding:0;margin:14px 0 0"><legend style="font-weight:650">Tickets à inclure</legend>
+<label class="choix"><input type="radio" name="portee" value="moi" checked> <span>Mes tickets uniquement<span id="moi"></span></span></label>
+<label class="choix"><input type="radio" name="portee" value="equipe" disabled> Toute l’équipe</label>
+<p class="aide" id="aide-portee">Réservé aux administrateurs du projet dans Jira.</p>
+<div class="actions" id="zone-droits" style="margin-top:8px" hidden><button type="button" id="reverifier">Revérifier mon profil</button></div></fieldset>
+</section>
+
+<section id="zone-exclusions" hidden><h2>Exclusions</h2>
+<label class="champ">Comptes et personnes à exclure, un par ligne<textarea id="exclusions" placeholder="compte_technique"></textarea></label>
+<p class="aide">Pour un départ confirmé, ajoutez la date après un point-virgule : <code>Prénom NOM ; 2026-07-15</code>. Cette liste est mémorisée sur ce poste.</p>
+</section>
+
+<section><h2>Semaines et génération</h2>
+<div class="actions" style="margin-top:0"><button type="button" id="analyser">Voir les semaines concernées</button></div>
+<div id="semaines"></div>
+<div id="zone-generer" hidden>
+<details id="zone-motif" hidden><summary>Préciser un motif de recalcul (facultatif)</summary><label class="champ" style="margin-top:10px">Motif inscrit dans le rapport<input id="motif"></label></details>
+<div class="actions"><button type="button" class="principal" id="generer">Générer le rapport</button></div></div>
+<div class="msg" id="m-generer" role="status"></div>
+<div id="resultat"></div>
+</section>
+
+</div>
+<div id="vue-reglages" role="tabpanel" aria-labelledby="t-reglages" hidden>
+<form id="f-connexion"><section><h2>Connexion à Jira</h2>
 <div class="resume" id="resume-jira" hidden><span></span><button type="button">Modifier</button></div>
 <div id="champs-jira">
 <div class="grille">
@@ -56,22 +138,14 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="actions"><button class="principal">Se connecter</button><button type="button" id="oublier" hidden>Oublier mes informations</button></div></div><div class="msg" id="m-connexion" role="status"></div>
 </section></form>
 
-<section><h2>2. Projet et période</h2>
-<div class="grille">
+<section><h2>Projet</h2>
 <label class="champ">Clé du projet<input id="projet" list="projets" autocapitalize="characters" autocomplete="off"><datalist id="projets"></datalist></label>
-<label class="champ">Mois<select id="mois"><option value="">Choisir…</option></select></label>
-<label class="champ">Année<input id="annee" type="number" min="2000" max="2100"></label>
-</div>
-<fieldset style="border:0;padding:0;margin:14px 0 0"><legend style="font-weight:650">Tickets à inclure</legend>
-<label class="choix"><input type="radio" name="portee" value="moi" checked> <span>Mes tickets uniquement<span id="moi"></span></span></label>
-<label class="choix"><input type="radio" name="portee" value="equipe" disabled> Toute l’équipe</label>
-<p class="aide" id="aide-portee">Réservé aux administrateurs du projet dans Jira.</p>
-<div class="actions" id="zone-droits" style="margin-top:8px" hidden><button type="button" id="reverifier">Revérifier mon profil</button></div></fieldset>
+<button type="button" class="principal" id="voir-semaine" hidden>Voir ma semaine</button>
 <details><summary>Dossier des rapports</summary><label class="champ" style="margin-top:10px">Dossier « Rapports »<input id="racine"></label>
 <p class="aide">Pour compléter des rapports existants, indiquez le dossier qui contient déjà <code>Timesheet/PROJET/AAAA-MM/</code>.</p></details>
 </section>
 
-<section><h2>3. Congés</h2>
+<section><h2>Congés</h2>
 <div class="resume" id="resume-conges" hidden><span></span><button type="button">Modifier</button></div>
 <div id="champs-conges">
 <label class="choix"><input type="radio" name="conges" value="oui" checked> J’ai le fichier de congés</label>
@@ -108,27 +182,13 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="msg" id="m-conges" role="status"></div>
 </section>
 
-<section id="zone-exclusions" hidden><h2>4. Exclusions</h2>
-<label class="champ">Comptes et personnes à exclure, un par ligne<textarea id="exclusions" placeholder="compte_technique"></textarea></label>
-<p class="aide">Pour un départ confirmé, ajoutez la date après un point-virgule : <code>Prénom NOM ; 2026-07-15</code>. Cette liste est mémorisée sur ce poste.</p>
-</section>
-
-<section><h2>Semaines et génération</h2>
-<div class="actions" style="margin-top:0"><button type="button" id="analyser">Voir les semaines concernées</button></div>
-<div id="semaines"></div>
-<div id="zone-generer" hidden>
-<details id="zone-motif" hidden><summary>Préciser un motif de recalcul (facultatif)</summary><label class="champ" style="margin-top:10px">Motif inscrit dans le rapport<input id="motif"></label></details>
-<div class="actions"><button type="button" class="principal" id="generer">Générer le rapport</button></div></div>
-<div class="msg" id="m-generer" role="status"></div>
-<div id="resultat"></div>
-</section>
-
 <section id="zone-reglages" hidden><h2>Fichier de réglages</h2>
-<p class="aide" style="margin-top:0">Connexion, fichier de congés, onglet et codes y sont enregistrés. Seul ce qui manque est demandé dans cette page. Après une modification, enregistrez le fichier puis rechargez la page.</p>
+<p class="aide" style="margin-top:0">Connexion, projet, fichier de congés, onglet et codes y sont enregistrés. Après une modification, enregistrez le fichier puis rechargez la page.</p>
 <p class="aide"><code id="chemin-reglages"></code></p>
 <div class="actions" style="margin-top:10px"><button type="button" id="ouvrir-reglages">Ouvrir le fichier de réglages</button></div>
 <div class="msg" id="m-reglages" role="status"></div>
 </section>
+</div>
 </main>
 <script>
 const CLE = '__CLE__', $ = id => document.getElementById(id);
@@ -162,8 +222,8 @@ async function pendant(bouton, zone, action) {
   if (bouton) bouton.disabled = true;
   try { await action(); } catch (e) {
     message(zone, e.message, 'erreur');
-    if (zone === 'm-connexion') deplier('jira');
-    if (zone === 'm-conges') deplier('conges');
+    if (zone === 'm-connexion') { deplier('jira'); connecte = false; chargerSemaine(); }
+    if (zone === 'm-conges') { deplier('conges'); congesEnLecture = false; if (semaine) dessiner(); }
   }
   if (bouton) bouton.disabled = false;
 }
@@ -172,12 +232,183 @@ async function pendant(bouton, zone, action) {
 function replier(etape, texte) {
   $('resume-' + etape).firstChild.textContent = texte;
   $('resume-' + etape).hidden = false; $('champs-' + etape).hidden = true;
+  majPoint();
 }
-function deplier(etape) { $('resume-' + etape).hidden = true; $('champs-' + etape).hidden = false; }
+function deplier(etape) { $('resume-' + etape).hidden = true; $('champs-' + etape).hidden = false; majPoint(); }
 ['jira', 'conges'].forEach(e => $('resume-' + e).lastChild.addEventListener('click', () => {
   deplier(e);
   if (e === 'conges' && !$('zone-grille').hidden && $('onglets').querySelector(':checked')) $('verifier-grille').click();
 }));
+// Trois écrans : ma semaine, le rapport du mois, les réglages.
+const VUES = ['semaine', 'rapport', 'reglages'];
+function montrer(vue) {
+  VUES.forEach(v => {
+    $('vue-' + v).hidden = v !== vue;
+    $('t-' + v).setAttribute('aria-selected', v === vue); $('t-' + v).tabIndex = v === vue ? 0 : -1;
+  });
+  if (vue === 'semaine' && !semaine) chargerSemaine();
+}
+VUES.forEach((v, i) => {
+  $('t-' + v).addEventListener('click', () => montrer(v));
+  $('t-' + v).addEventListener('keydown', ev => {
+    const pas = {ArrowRight: 1, ArrowLeft: 2}[ev.key];
+    if (pas) { const w = VUES[(i + pas) % 3]; montrer(w); $('t-' + w).focus(); }
+  });
+});
+$('voir-semaine').addEventListener('click', () => montrer('semaine'));
+function majPoint() { $('point').hidden = !$('resume-jira').hidden && !$('resume-conges').hidden && !!$('projet').value; }
+
+// --- Ma semaine
+let semaine = null, lundi = '', demandeSemaine = 0, connecte = false, congesEnLecture = false;
+const TONS = ['#1f5fa8', '#8a3f73', '#23704a', '#96590a', '#14707b', '#a63d2b'], tons = new Map();
+function ton(epic) {
+  if (!epic) return '#566773';
+  if (!tons.has(epic)) tons.set(epic, TONS[tons.size % TONS.length]);
+  return tons.get(epic);
+}
+const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function decaler(iso, jours) { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() + jours); return isoLocal(d); }
+function lundiDe(d) { return decaler(isoLocal(d), -((d.getDay() + 6) % 7)); }
+function titreSemaine(iso) {
+  const a = new Date(iso + 'T12:00'), b = new Date(decaler(iso, 4) + 'T12:00');
+  const ma = MOIS[a.getMonth()], mb = MOIS[b.getMonth()], ya = a.getFullYear(), yb = b.getFullYear();
+  return `Semaine du ${a.getDate()}${ma !== mb ? ' ' + ma : ''}${ya !== yb ? ' ' + ya : ''} au ${b.getDate()} ${mb} ${yb}`;
+}
+async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = false) {
+  lundi = cible;
+  const n = ++demandeSemaine, actuelle = lundiDe(new Date());
+  $('s-titre').textContent = titreSemaine(lundi);
+  $('s-apres').disabled = lundi >= actuelle; $('s-actuelle').disabled = lundi === actuelle;
+  if (!connecte || !$('projet').value) {
+    $('s-frise').hidden = true; $('s-phrase').textContent = ''; $('s-copier').disabled = true; $('s-pied').replaceChildren();
+    if ($('m-connexion').textContent === 'Connexion…') return message('m-semaine', 'Connexion à Jira…');
+    message('m-semaine', connecte ? 'Indiquez la clé de votre projet pour voir votre semaine. ' : 'Connectez-vous à Jira pour voir votre semaine. ' + ($('m-connexion').textContent || ''), 'alerte');
+    return $('m-semaine').append(allerReglages('Ouvrir les réglages'));
+  }
+  $('s-frise').classList.add('attente'); $('s-relire').disabled = true;
+  if (!semaine || semaine.lundi !== lundi) { message('m-semaine', 'Lecture de vos tickets dans Jira…'); $('s-phrase').textContent = ''; $('s-copier').disabled = true; }
+  try {
+    const r = await api('semaine', {...demande(), lundi, forcer});
+    if (n !== demandeSemaine) return;
+    semaine = r;
+    message('m-semaine', '');
+    $('voir-semaine').hidden = false;
+    dessiner();
+  } catch (e) {
+    if (n !== demandeSemaine) return;
+    semaine = null; $('voir-semaine').hidden = true; $('s-frise').hidden = true; $('s-pied').replaceChildren(); $('s-copier').disabled = true;
+    message('m-semaine', e.message, 'erreur');
+  }
+  $('s-frise').classList.remove('attente'); $('s-relire').disabled = false;
+}
+function allerReglages(texte) {
+  const b = el('button', texte, {type: 'button'});
+  b.style.marginLeft = '10px';
+  b.addEventListener('click', () => montrer('reglages'));
+  return b;
+}
+const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+function phrase(r) {
+  const n = r.epics.reduce((s, e) => s + e.tickets.length, 0);
+  if (!n) return '';
+  const e = r.epics[0], nom = e.nom ? `« ${e.nom} »` : 'des tickets sans Epic';
+  if (!r.categories) return `${pluriel(n, 'ticket')} à votre nom. Le plus longtemps : ${nom} (${e.attribue}).`;
+  const actifs = r.epics.flatMap(x => x.tickets).filter(t => t.poids[0] > 0).length;
+  if (!actifs) return `${pluriel(n, 'ticket')} à votre nom, mais aucun en cours dans Jira.`;
+  const actuelle = r.lundi === lundiDe(new Date());
+  return `Vous ${actuelle ? 'êtes' : 'étiez'} surtout sur ${nom}, avec ${e.encours} en cours. ${n < 2 ? '' : actifs === n ? `Vos ${n} tickets ont tous été en cours.` : `Sur ${n} tickets à votre nom, ${actifs} ${actifs > 1 ? 'ont été' : 'a été'} en cours.`}`;
+}
+function heures(x, r) {
+  const d = el('div', null, {className: 'heures'});
+  if (r.categories) d.append(...(x.poids[0] ? [el('b', x.encours), 'en cours'] : ['Pas en cours']), el('br'), `Attribué ${x.attribue.replaceAll(' h', '\u00a0h')}`);
+  else d.append(el('b', x.attribue), 'attribué');
+  return d;
+}
+function dessiner() {
+  const r = semaine, frise = $('s-frise'), pied = [];
+  $('s-phrase').textContent = phrase(r); $('s-copier').disabled = !r.epics.length; frise.hidden = false;
+  const tete = el('div', null, {className: 'rang jours'}), cases = el('div', null, {className: 'cases'});
+  r.jours.forEach(j => {
+    const c = el('div', null, {className: 'jour' + (j.aujourdhui ? ' auj' : '')});
+    c.append(el('b', j.nom), j.libelle || (j.aujourdhui ? 'Aujourd’hui' : ''));
+    cases.append(c);
+  });
+  tete.append(el('div', null, {className: 'lib'}), cases, el('div', null, {className: 'heures'}));
+  frise.replaceChildren(tete);
+  if (!r.epics.length) frise.append(el('p', 'Aucun ticket à votre nom n’a été trouvé pour cette semaine dans ce projet.', {className: 'rien'}));
+  r.epics.forEach(e => {
+    const groupe = el('div'), rang = el('div', null, {className: 'rang epic'}), lib = el('div', null, {className: 'lib'});
+    groupe.style.setProperty('--ton', ton(e.nom));
+    lib.append(el('span', e.nom || 'Sans Epic'), ...(e.version ? [el('small', e.version)] : []));
+    rang.append(lib, e.tickets.length > 1 ? heures(e, r) : el('div'));
+    groupe.append(rang, ...e.tickets.map(x => ligneTicket(x, r)));
+    frise.append(groupe);
+  });
+  if (r.epics.length) {
+    const l = el('p', null, {className: 'legende'});
+    if (r.categories) {
+      const a = el('span'), b = el('span');
+      a.append(el('i', null, {className: 'plein'}), 'En cours dans Jira'); b.append(el('i'), 'À votre nom, mais à faire, terminé ou en attente');
+      l.append(a, b);
+    }
+    l.append(el('span', `Journées de 9 h à 17 h, d’après Jira lu à ${r.lu}. Ce n’est pas un relevé d’heures travaillées.`));
+    pied.push(l);
+  }
+  if (r.sans_temps.length) pied.push(el('p', 'Non affichés, car à votre nom seulement hors des heures ouvrées ou pendant une absence : ' + r.sans_temps.map(x => x.split(' ')[0]).join(', ') + '.', {className: 'aide'}));
+  if (!r.conges && !$('avec').hidden) {
+    const p = el('p', congesEnLecture ? 'Lecture du fichier de congés en cours : vos absences vont être ajoutées.' : 'Vos congés ne sont pas pris en compte. ' + (r.souci_conges || 'Le fichier de congés n’est pas chargé.'), {className: 'msg alerte'});
+    if (!congesEnLecture) p.append(allerReglages('Régler les congés'));
+    pied.push(p);
+  }
+  r.remarques.forEach(x => pied.push(el('p', x + '.', {className: 'msg alerte'})));
+  $('s-pied').replaceChildren(...pied);
+}
+function ligneTicket(x, r) {
+  const d = el('details', null, {className: 'ticket'}), s = el('summary', null, {className: 'rang'});
+  const lib = el('div', null, {className: 'lib'}), piste = el('div', null, {className: 'piste'});
+  lib.append(el('a', x.cle, {href: x.url, target: '_blank', rel: 'noopener noreferrer'}), el('span', x.titre));
+  r.jours.forEach((j, i) => {
+    if (!['ferie', 'absent', 'futur'].includes(j.etat)) return;
+    const v = el('div', null, {className: 'vide ' + j.etat}); v.style.left = i * 20 + '%'; piste.append(v);
+  });
+  let precedent = '';
+  x.blocs.forEach(b => {
+    const large = (b.a - b.de) > .3, c = el('div', b.statut !== precedent && large ? b.statut : '', {className: 'bloc' + (b.actif !== false ? ' actif' : '') + (large ? '' : ' mince'), title: `${r.jours[b.jour].nom}, ${b.heures} : ${b.statut}`});
+    c.style.left = `calc(${(b.jour + b.de) * 20}% + 1px)`; c.style.width = `calc(${(b.a - b.de) * 20}% - 1px)`;
+    if (large) precedent = b.statut;
+    piste.append(c);
+  });
+  s.append(lib, piste, heures(x, r));
+  const plus = el('div', null, {className: 'plus'}), ul = el('ul');
+  plus.append(el('p', `${x.type}, statut « ${x.statut} »` + (x.sprints.length ? `, ${x.sprints.join(', ')}` : ', sans sprint') + '.'));
+  x.transitions.forEach(y => { const li = el('li'); li.append(el('span', y.quand), `passé de « ${y.de} » à « ${y.vers} »`); ul.append(li); });
+  plus.append(x.transitions.length ? ul : el('p', 'Le statut n’a pas changé cette semaine.'), ...x.alertes.map(a => el('p', '⚠ ' + a)));
+  d.append(s, plus);
+  return d;
+}
+function texteSemaine(r) {
+  const lignes = [titreSemaine(r.lundi)];
+  r.jours.filter(j => j.libelle).forEach(j => lignes.push(`${j.nom} : ${j.libelle}`));
+  r.epics.forEach(e => {
+    lignes.push('', (e.nom || 'Sans Epic') + (e.version ? ` (${e.version})` : ''));
+    e.tickets.forEach(x => {
+      const jours = [...new Set(x.blocs.filter(b => b.actif !== false).map(b => r.jours[b.jour].nom))].join(', ');
+      lignes.push(`- ${x.cle} ${x.titre} : ` + (r.categories ? (x.poids[0] ? `${x.encours} en cours (${jours})` : `à mon nom, pas en cours`) : `${x.attribue} à mon nom (${jours})`));
+    });
+  });
+  return lignes.join('\n');
+}
+$('s-avant').addEventListener('click', () => chargerSemaine(decaler(lundi, -7)));
+$('s-apres').addEventListener('click', () => chargerSemaine(decaler(lundi, 7)));
+$('s-actuelle').addEventListener('click', () => chargerSemaine(lundiDe(new Date())));
+$('s-relire').addEventListener('click', () => chargerSemaine(lundi, true));
+$('s-copier').addEventListener('click', async ev => {
+  const b = ev.target;
+  try { await navigator.clipboard.writeText(texteSemaine(semaine)); b.textContent = 'Semaine copiée'; }
+  catch { b.textContent = 'Copie refusée par le navigateur'; }
+  setTimeout(() => { b.textContent = 'Copier ma semaine'; }, 2000);
+});
+
 $('ouvrir-reglages').addEventListener('click', ev => pendant(ev.target, 'm-reglages', async () => {
   const r = await api('ouvrir_reglages');
   message('m-reglages', r.ouvert ? 'Le fichier est ouvert dans une autre fenêtre.' : 'Ouvrez ce fichier avec un éditeur de texte.');
@@ -200,6 +431,7 @@ function connecter(bouton, relances = 0) {
       // VPN pas encore actif au lancement : on réessaie. Un jeton refusé, lui, n'est jamais renvoyé en boucle.
       if (!relances || !/injoignable|redirige/.test(e.message)) throw e;
       message('m-connexion', e.message + ' Nouvel essai automatique dans 15 secondes.', 'alerte');
+      chargerSemaine();
       setTimeout(async () => {
         if (n !== essai) return;
         await connecter(null, relances - 1);
@@ -214,6 +446,8 @@ async function ouvrirJira() {
     $('moi').textContent = ' (' + r.nom + ')';
     message('m-connexion', 'Connexion établie : ' + r.nom + '.' + (r.alerte ? ' ' + r.alerte : r.memorise ? ' Elle sera automatique au prochain lancement.' : ''), r.alerte ? 'alerte' : '');
     if (r.memorise && !r.alerte) replier('jira', $('url').value);
+    connecte = true;
+    chargerSemaine();
     await verifierDroits();
 }
 $('oublier').addEventListener('click', ev => {
@@ -346,6 +580,8 @@ function personnes(r) {
 $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conges', async () => {
   const q = demande(), r = await api('grille', q);
   ongletsMemorises = q.onglets;
+  congesEnLecture = false;
+  chargerSemaine();
   $('nom-onglet').value = r.nom_onglet;
   const horsLegende = r.codes.filter(c => !c.sens), inconnus = horsLegende.length > 0;
   message('m-conges', '', inconnus ? 'alerte' : '');
@@ -391,7 +627,7 @@ async function verifierDroits(forcer = false) {
   if (d.erreur) $('aide-portee').textContent += ' Vérification impossible : ' + d.erreur;
 }
 $('projet').addEventListener('input', () => { demandeDroits++; choisirPortee(null); });
-$('projet').addEventListener('change', () => verifierDroits());
+$('projet').addEventListener('change', () => { verifierDroits(); majPoint(); semaine = null; chargerSemaine(); });
 $('reverifier').addEventListener('click', ev => pendant(ev.target, 'm-generer', () => verifierDroits(true)));
 document.querySelectorAll('[name=portee]').forEach(x => x.addEventListener('change', () => {
   porteeVoulue = portee();
@@ -466,12 +702,15 @@ api('initial').then(async c => {
   if (c.reglages) { $('zone-reglages').hidden = false; $('chemin-reglages').textContent = c.reglages; }
   if (c.alerte_reglages) message('m-reglages', c.alerte_reglages, 'alerte');
   if (c.url && c.jeton_memorise) replier('jira', c.url);
+  // Tout est réglé : on ouvre directement la semaine.
+  montrer(c.url && c.jeton_memorise && c.projet ? 'semaine' : 'reglages');
+  majPoint();
   if (c.lecture_conges) replier('conges', c.lecture_conges === 'classeur_chemin' ? c.chemin_conges : 'Classeur SharePoint enregistré');
   // Jira d'abord : ses noms servent à contrôler la grille.
   await verifierDroits();  // profil conservé, affiché avant même la connexion
   if (c.jeton_memorise) await connecter(null, 20);
   const bouton = {sharepoint_excel: 'sp-excel', sharepoint_navigateur: 'sp-nav', classeur_chemin: 'lire-chemin'}[c.lecture_conges];
-  if (bouton && !$(bouton).hidden && $('zone-grille').hidden && !$('avec').hidden) $(bouton).click();
+  if (bouton && !$(bouton).hidden && $('zone-grille').hidden && !$('avec').hidden) { congesEnLecture = true; if (semaine) dessiner(); $(bouton).click(); }
 }).catch(e => message('m-connexion', e.message, 'erreur'));
 </script>
 </body>

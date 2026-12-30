@@ -372,6 +372,34 @@ class Bout_en_bout(unittest.TestCase):
             self.generer(DT(2026, 12, 15, 8))
         self.assertEqual(self.d.html.read_bytes(), contenu)
 
+    def test_ma_semaine(self):
+        a = app.Application({"url": self.jira.url})
+        a.connexion({"url": self.jira.url, "jeton": demo.JETON})
+        q = {"projet": "demo", "lundi": "2026-12-09", "legende": {"present": "1", "absent": "C a", "demi": "0,5"}}
+        with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 8)):
+            r = a.semaine(q)
+            self.assertEqual((r["lundi"], r["conges"], [e["nom"] for e in r["epics"]]), ("2026-12-07", False, ["Refonte du parcours d'inscription"]))
+            t = {x["cle"]: x for x in r["epics"][0]["tickets"]}
+            # DEMO-10 : en cours lundi 10:00, clos jeudi 11:30. DEMO-11 : en cours mardi 09:30, cédé mercredi 13:00.
+            self.assertEqual({k: (x["encours"], x["attribue"]) for k, x in t.items()}, {"DEMO-10": ("25,5 h", "26,5 h"), "DEMO-11": ("11,5 h", "20 h")})
+            self.assertEqual((r["epics"][0]["encours"], r["epics"][0]["attribue"]), ("25,5 h", "26,5 h"))  # périodes réunies
+            self.assertEqual([(b["jour"], b["de"], b["a"], b["actif"]) for b in t["DEMO-10"]["blocs"]][:2], [(0, 0, 0.125, False), (0, 0.125, 1, True)])
+            a.classeur = Classeur(demo.classeur(demo.grille_demo(L), "Equipe 2026"), "g.xlsx")
+            r = a.semaine(q)
+            self.assertEqual((r["jours"][2]["etat"], r["epics"][0]["attribue"]), ("absent", "18,5 h"))
+            self.assertFalse([b for t in r["epics"][0]["tickets"] for b in t["blocs"] if b["jour"] == 2])
+            # Mêmes durées que le rapport.
+            self.generer(DT(2026, 12, 14, 8), compte=self.jira.moi())
+            self.assertEqual({k[1]: v for k, v in self.lignes().items()}, {t["cle"]: t["attribue"] for t in r["epics"][0]["tickets"]})
+            with mock.patch.object(self.jira.__class__, "chercher", lambda *a, **k: ([], True)), self.assertRaisesRegex(ErreurJira, "FAUX inaccessible"):
+                a.semaine({**q, "projet": "FAUX"})
+            with self.assertRaisesRegex(ValueError, "pas encore commencé"):
+                a.semaine({**q, "lundi": "2026-12-21"})
+        with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 8, 11)):
+            r = a.semaine({**q, "lundi": "", "forcer": True})
+            self.assertEqual([j["etat"] for j in r["jours"]], ["", "", "absent", "futur", "futur"])
+            self.assertEqual(max(b["a"] for t in r["epics"][0]["tickets"] for b in t["blocs"] if b["jour"] == 1), 0.25)
+
     def test_html_seul(self):
         self.generer(DT(2026, 12, 14, 8))
         self.assertEqual([f.name for f in self.d.dossier.iterdir()], [self.d.html.name])

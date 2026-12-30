@@ -1,6 +1,6 @@
 # Rapport Timesheet Jira
 
-Application locale qui reprend l'agent « Rapport mensuel Timesheet » et la skill `live-rapport-timesheet` : elle lit Jira,
+Application locale qui montre à chacun sur quels tickets il était chaque semaine. Elle reprend l'agent « Rapport mensuel Timesheet » et la skill `live-rapport-timesheet` : elle lit Jira,
 déduit les congés confirmés et crée ou complète les rapports mensuels HTML. Aucune IA n'intervient dans les calculs.
 
 ## Démarrer
@@ -13,10 +13,21 @@ Il faut Python 3.9 ou plus récent, sans autre installation, et un accès résea
 
 Le navigateur s'ouvre sur l'application, accessible uniquement depuis votre poste.
 
-## Utiliser
+## Ma semaine
+
+C'est l'écran d'accueil une fois Jira et le projet réglés. Il montre, jour par jour, les tickets du compte connecté, regroupés par Epic :
+
+- barre pleine : le ticket était à votre nom **et** en cours dans Jira (catégorie de statut « en cours ») ;
+- barre vide : il était à votre nom, mais à faire, en attente ou terminé.
+
+Les flèches changent de semaine. Un clic sur une ligne montre les changements de statut. « Copier ma semaine » copie un résumé en texte.
+Rien n'est écrit : cet écran ne crée ni ne modifie aucun rapport. Il décrit l'état des tickets dans Jira, pas les heures travaillées.
+Jira est relu au plus toutes les cinq minutes, ou tout de suite avec « Relire Jira ».
+
+## Réglages et rapport du mois
 
 1. **Connexion** : adresse de Jira et jeton d'accès personnel (Jira, votre profil, « Jetons d'accès personnels »).
-2. **Projet et période** : pour compléter des rapports existants, indiquez le dossier `Rapports` qui les contient déjà.
+2. **Projet**, puis onglet « Rapport du mois » pour la période : pour compléter des rapports existants, indiquez le dossier `Rapports` qui les contient déjà.
    Par défaut, seuls les tickets du compte Jira connecté sont inclus ; « Toute l'équipe » les inclut tous et
    n'est proposé qu'aux comptes ayant la permission « Administrer les projets » sur ce projet dans Jira.
    Votre profil (administrateur ou non) est affiché et conservé pour chaque projet, avec la date de vérification. Le choix est mémorisé.
@@ -60,8 +71,8 @@ d'Excel, puis la racine de la bibliothèque. En cas d'échec, elle passe seule p
 | Doute | Code inconnu, case vide, personne absente de la grille, historique incohérent : signalé, jamais deviné |
 
 Avant d'écrire, l'application relit le rapport, le compare aux données calculées et vérifie que les archives sont identiques. En cas d'écart, rien n'est
-écrit. La version précédente est copiée dans `sauvegardes/`. Un
-rapport Markdown d'une version antérieure y est déplacé.
+écrit. La version précédente est copiée dans `sauvegardes/`.
+Un rapport Markdown d'une version antérieure y est déplacé.
 
 ## Confidentialité
 

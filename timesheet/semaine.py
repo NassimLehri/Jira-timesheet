@@ -1,0 +1,112 @@
+"""Vue « Ma semaine » : où sont passés les jours du compte connecté. Lecture seule, rien n'est archivé.
+
+Les attributions suivent exactement les règles du rapport (calcul.calculer_semaine). La vue y ajoute les jours,
+et distingue le temps où le ticket était en cours dans Jira de celui où il était seulement attribué.
+"""
+from datetime import datetime, time, timedelta
+
+from . import calcul
+from .calendrier import FERMETURE, OUVERTURE, debut, duree, feries, normaliser, ouvre, temps_ouvre
+from .jira import ErreurJira
+
+JOURS = ("lun.", "mar.", "mer.", "jeu.", "ven.")
+
+
+def categories(client):
+    """{identifiant de statut: 'new' | 'indeterminate' | 'done'}, vide si Jira ne le donne pas."""
+    try:
+        return {str(s["id"]): s["statusCategory"]["key"] for s in client.get("status") if s.get("statusCategory")}
+    except (ErreurJira, KeyError, TypeError):
+        return {}
+
+
+def lire(client, projet, champs, seuil):
+    """Tickets du projet qui ont été attribués au compte connecté et modifiés depuis le seuil."""
+    base = f'project = "{projet}" AND updated >= "{seuil:%Y-%m-%d %H:%M}"'
+    demandes = ["summary", "issuetype", "created", "updated", "status", "resolution", "assignee", "parent",
+                *filter(None, (champs["epic"], champs["sprint"]))]
+    try:
+        return client.chercher(base + " AND assignee WAS currentUser() ORDER BY key ASC", demandes, historique=True)
+    except ErreurJira as e:
+        if "400" not in str(e):
+            raise
+        # Recherche dans l'historique refusée par cette instance : tout le projet est lu, puis trié ici.
+        return client.chercher(base + " ORDER BY key ASC", demandes, historique=True)
+
+
+def _fusionner(intervalles):
+    res = []
+    for a, b in sorted(intervalles):
+        if res and a <= res[-1][1]:
+            res[-1] = res[-1][0], max(b, res[-1][1])
+        else:
+            res.append((a, b))
+    return res
+
+
+def _blocs(intervalles, statut, actif, jours):
+    """Morceaux visibles, un par jour ouvré ; de et a sont des fractions de la journée 09:00-17:00."""
+    res, longueur = [], (datetime.combine(jours[0]["date"], FERMETURE) - datetime.combine(jours[0]["date"], OUVERTURE)).total_seconds()
+    for n, j in enumerate(jours):
+        if j["etat"] in ("ferie", "absent"):
+            continue
+        d, f = datetime.combine(j["date"], OUVERTURE), datetime.combine(j["date"], FERMETURE)
+        for a, b in calcul._croiser(intervalles, d, f):
+            res.append({"jour": n, "de": round((a - d).total_seconds() / longueur, 4), "a": round((b - d).total_seconds() / longueur, 4),
+                        "statut": statut, "actif": actif, "heures": f"{a:%H:%M} à {b:%H:%M}"})
+    return res
+
+
+def vue(client, projet, compte, lundi, maintenant, bruts, complet, champs, cats, presences=None):
+    fin = debut(lundi + timedelta(7))
+    arret = min(maintenant, fin)
+    alias = calcul.alias_personnes(bruts)
+    tickets = [calcul.lire_ticket(b, champs, alias) for b in bruts if not calcul.est_epic(b)]
+    lignes, notes = calcul.calculer_semaine(tickets, lundi, arret, calcul.Exclusions(""), presences,
+                                            {alias.get(i, i) for i in compte["ids"]})
+    calcul.rattacher_epics(lignes, client, projet, champs)
+
+    dates = [lundi + timedelta(i) for i in range(5)]
+    absences, remarques = presences.etats(compte["nom"], [d for d in dates if ouvre(d)]) if presences else ({}, [])
+    # Un jour à venir n'est pas encore renseigné : ce n'est pas une anomalie.
+    remarques = [r for r in remarques if "absent(e) de la grille" in r] if lundi + timedelta(5) > maintenant.date() else remarques
+    jours = []
+    for n, d in enumerate(dates):
+        nom_ferie = {**feries(d.year)}.get(d)
+        etat = "ferie" if nom_ferie else absences.get(d) or ("futur" if debut(d) > maintenant else "")
+        jours.append({"date": d, "nom": f"{JOURS[n]} {d.day}", "etat": etat, "aujourdhui": d == maintenant.date(),
+                      "libelle": nom_ferie or {"absent": "Absence", "demi": "Demi-journée"}.get(etat, "")})
+
+    epics = {}
+    for l in lignes:
+        t, blocs, actifs = l.ticket, [], []
+        for s in t.statuts:
+            morceaux = [m for a, b in l.intervalles for m in calcul._croiser([(a, b)], s.debut, s.fin)]
+            actif = cats.get(s.id) == "indeterminate" if cats else None
+            if actif:
+                actifs += morceaux
+            blocs += _blocs(morceaux, s.nom, actif, jours)
+        courant = next((s for s in t.statuts if s.debut < arret <= s.fin), t.statuts[-1])
+        en_cours = temps_ouvre(actifs, absences)
+        e = epics.setdefault(l.epic, {"nom": l.epic, "version": l.version, "tickets": [], "actifs": [], "tout": []})
+        e["actifs"] += actifs
+        e["tout"] += l.intervalles
+        e["tickets"].append({
+            "cle": t.cle, "titre": t.titre, "type": t.type, "url": f"{client.url}/browse/{t.cle}", "sprints": t.sprints,
+            "statut": courant.nom, "blocs": sorted(blocs, key=lambda b: (b["jour"], b["de"])),
+            "attribue": duree(l.mini, l.maxi), "encours": duree(*en_cours) if cats else None, "poids": [en_cours[1], l.maxi],
+            "transitions": [{"quand": f"{JOURS[x.weekday()] if x.weekday() < 5 else ('sam.', 'dim.')[x.weekday() - 5]} {x.day}, {x:%H:%M}",
+                             "de": a, "vers": b} for x, a, b in l.transitions],
+            "alertes": l.alertes})
+    res = []
+    for e in epics.values():
+        # Les tickets d'un Epic peuvent se chevaucher : leurs périodes sont réunies, pas additionnées.
+        en_cours, tout = (temps_ouvre(_fusionner(e.pop(k)), absences) for k in ("actifs", "tout"))
+        e["tickets"].sort(key=lambda t: ([-p for p in t["poids"]], calcul.ordre_cle(t["cle"])))
+        res.append({**e, "encours": duree(*en_cours) if cats else None, "attribue": duree(*tout), "poids": [en_cours[1], tout[1]]})
+    res.sort(key=lambda e: ([-p for p in e["poids"]], normaliser(e["nom"])))
+    if not complet:
+        remarques.append("Jira a renvoyé moins de tickets qu'annoncé : la semaine peut être incomplète")
+    return {"lundi": lundi.isoformat(), "jours": [{**j, "date": j["date"].isoformat()} for j in jours], "epics": res,
+            "categories": bool(cats), "conges": bool(presences), "remarques": remarques, "sans_temps": notes["sans_temps"],
+            "lu": f"{maintenant:%H:%M}"}
