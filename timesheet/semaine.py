@@ -66,6 +66,23 @@ def personnes(bruts, seuil):
             calcul.lire_ticket(b, {"epic": None, "sprint": None}, alias).attributions if s.id and s.fin > seuil}
 
 
+def anciens(client, projet, depuis, logins):
+    """{identifiant: nom} des personnes dont un ticket a été réattribué depuis cette date : son attribution actuelle ne les montre plus."""
+    try:
+        bruts, _ = client.chercher(f'project = "{projet}" AND assignee CHANGED AFTER "{depuis - timedelta(1):%Y-%m-%d %H:%M}" ORDER BY key ASC',
+                                   ["assignee"], historique=True)
+    except ErreurJira as e:
+        if "400" not in str(e):
+            raise
+        # Recherche dans l'historique refusée par cette instance : tous les tickets modifiés depuis.
+        bruts, _ = client.chercher(f'project = "{projet}" AND updated >= "{depuis - timedelta(1):%Y-%m-%d %H:%M}" ORDER BY key ASC',
+                                   ["assignee"], historique=True)
+    alias = {**{login: cle for cle, login in logins.items()}, **calcul.alias_personnes(bruts)}
+    return {alias.get(i, i): nom or i for b in bruts for h in (b.get("changelog") or {}).get("histories", [])
+            if calcul.lire_date_jira(h["created"]) > depuis for x in h.get("items", []) if x.get("field") == "assignee"
+            for i, nom in ((x.get("from"), x.get("fromString")), (x.get("to"), x.get("toString"))) if i}
+
+
 def _fusionner(intervalles):
     res = []
     for a, b in sorted(intervalles):

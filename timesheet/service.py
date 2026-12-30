@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 
-from . import calcul, rapport
+from . import calcul, rapport, semaine as semaines
 from .calendrier import (MOIS, debut, feries, instant_long, jour_long, lundis_du_mois, temps_ouvre, titre_semaine)
 
 
@@ -209,7 +209,7 @@ def generer(d, client, maintenant, progres=lambda texte: None):
     return {"html": str(d.html.resolve()),
             "sauvegarde": str(sauvegarde.resolve()) if sauvegarde else None,
             "semaines": [f"Semaine du {l.day} {MOIS[l.month - 1]} : {actions[l]}" for l in sorted(actions)],
-            "limites": limites, "controles": controles}
+            "limites": limites, "controles": controles, "personnes": semaines.personnes(bruts, debut(min(l for l, *_ in a_calculer)))}
 
 
 def _ecrire(d, html, maintenant):

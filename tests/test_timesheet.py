@@ -460,6 +460,46 @@ class Bout_en_bout(unittest.TestCase):
         self.generer(DT(2026, 12, 14, 8), compte=self.jira.moi())
         self.assertEqual(self.lignes(), {})
 
+    def test_ancien_assigne_propose(self):
+        """Une personne dont le seul ticket a été réattribué depuis figure dans la liste, comme dans le rapport."""
+        def j(jour, h=9):
+            return DT(2026, 12, jour, h)
+        q = {"projet": "DEMO", "lundi": "2026-12-07"}
+        vrai, demandes = Jira.chercher, []
+        with mock.patch.dict(demo.PERSONNES, {"z": "Zoé ROUX", "v": "Victor VIEUX"}):
+            self.serveur.RequestHandlerClass.tickets = [
+                demo.ticket("DEMO-30", "Repris", j(7), [(j(7, 10), "assignee", "z"), (j(15), "assignee", "b")]),
+                demo.ticket("DEMO-31", "Ancien", j(1), [(j(2), "assignee", "a")], qui="v")]
+
+        def ouvrir():
+            a = app.Application({"url": self.jira.url})
+            a.connexion({"url": self.jira.url, "jeton": demo.JETON})
+            return a
+
+        def noter(client, jql, *args, **k):
+            demandes.append(jql)
+            if "CHANGED" in jql and refuser:
+                raise ErreurJira(f"Erreur Jira {refuser}.")
+            return vrai(client, jql, *args, **k)
+        with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 21, 8)), mock.patch.object(Jira, "chercher", noter):
+            for refuser, noms, souci in (("", ["Alice MARTIN", "Bruno PETIT", "Zoé ROUX"], ""), ("400", ["Alice MARTIN", "Bruno PETIT", "Zoé ROUX"], ""),
+                                         ("503", ["Alice MARTIN", "Bruno PETIT"], "Erreur Jira 503.")):
+                a = ouvrir()
+                r = a.equipe(q)
+                self.assertEqual(([p["nom"] for p in r["personnes"]], r["souci"]), (noms, souci))
+            self.assertIn('assignee CHANGED AFTER "2026-12-06 00:00"', demandes[1])
+            refuser = ""
+            a = ouvrir()
+            a.equipe(q)
+            r = a.semaine({**q, "personne": "z"})
+            self.assertEqual([t["cle"] for e in r["epics"] for t in e["tickets"]], ["DEMO-30"])
+            # Le rapport d'équipe complète aussi la liste, à lui seul.
+            a = ouvrir()
+            a._executer(service.Demande("DEMO", 2026, 12, self.racine, presences=self.presences), self.jira)
+            self.assertEqual(a.travail["etat"], "fini")
+            self.assertNotIn("personnes", a.travail["resultat"])
+            self.assertEqual(a.config["equipes"]["DEMO"], {"b": "Bruno PETIT", "z": "Zoé ROUX"})
+
     def test_lecture_complementaire(self):
         """Semaine plus ancienne et relecture : seul ce qui manque est demandé, pour un résultat identique."""
         a, b = app.Application({"url": self.jira.url}), app.Application({"url": self.jira.url})

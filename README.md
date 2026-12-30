@@ -23,7 +23,7 @@ C'est l'écran d'accueil une fois Jira et le projet réglés. Il montre, jour pa
 Les Epics sont repliés, comme les personnes dans le rapport : un clic montre leurs tickets, un clic sur un ticket ses changements de statut.
 Les flèches changent de semaine. « Copier ma semaine » copie un résumé en texte.
 Un administrateur du projet dans Jira y choisit aussi une autre personne de l'équipe ; les autres ne voient que leur
-semaine. La liste contient les personnes ayant des tickets récents dans le projet et celles déjà vues,
+semaine. La liste contient les personnes ayant des tickets récents dans le projet, celles dont les tickets ont été réattribués depuis et celles déjà vues,
 mémorisées sur le poste de l'administrateur : elle reste disponible si Jira ne répond pas.
 Un ticket en cours y figure même s'il n'a pas été modifié depuis plus de 14 jours, contrairement au rapport ; son détail le signale.
 Rien n'est écrit : cet écran ne crée ni ne modifie aucun rapport. Il décrit l'état des tickets dans Jira, pas les heures travaillées.

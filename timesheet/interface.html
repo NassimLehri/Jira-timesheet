@@ -895,6 +895,7 @@ $('generer').addEventListener('click', ev => pendant(ev.target, 'm-generer', asy
   const r = t.resultat, liens = el('div', null, {className: 'liens'});
   liens.append(el('a', 'Ouvrir le rapport', {href: '/rapport/' + r.nom_html, target: '_blank'}));
   message('m-generer', 'Rapport généré et contrôlé.');
+  equipeLue = {};  // le rapport a pu trouver de nouveaux noms
   lueLe = 0;  // « Ma semaine » sera relue dès son affichage
   $('resultat').append(liens, ...liste('Fichiers', [r.html, ...(r.sauvegarde ? ['Version précédente : ' + r.sauvegarde] : [])]),
     ...liste('Semaines', r.semaines), ...liste('Contrôles réussis', r.controles),

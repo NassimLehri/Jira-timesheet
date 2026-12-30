@@ -25,7 +25,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "27"
+VERSION = "28"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -536,7 +536,7 @@ class Application:
         self._exiger_admin(projet, "La semaine d'une autre personne est réservée")
         souci = ""
         if not q.get("connues"):
-            # Lecture légère, sans historique ; la semaine d'une personne complète la liste avec les anciens assignés.
+            # Assignés actuels, sans historique, puis personnes dont les tickets ont été réattribués depuis.
             try:
                 tickets, _ = self.jira.chercher(
                     f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{debut(lundi) - calcul.FENETRE:%Y-%m-%d %H:%M}" '
@@ -551,6 +551,12 @@ class Application:
             logins = {a["key"]: a["name"] for a in qui if a.get("key") and a.get("name")}
             if not logins.items() <= self.config["identifiants"].items():
                 self._retenir(identifiants={**self.config["identifiants"], **logins})
+            if not souci:
+                try:
+                    anciens = semaine.anciens(self.jira, projet, debut(lundi), self.config["identifiants"])
+                    self._retenir_equipe(projet, {i: n for i, n in anciens.items() if i not in self.compte["ids"]})
+                except ErreurJira as e:
+                    souci = str(e)
         regles, res = calcul.Exclusions(q.get("exclusions", "")), []
         gens = {i: n for i, n in self._retenir_equipe(projet, {}).items() if i not in self.compte["ids"]}
         gens[min(self.compte["ids"])] = self.compte["nom"]
@@ -594,6 +600,9 @@ class Application:
         try:
             res = service.generer(d, client, maintenant(), progres)
             self.fichiers[d.html.name] = d.html
+            vus = res.pop("personnes")
+            if not d.compte:  # toute personne du rapport d'équipe est proposée dans les semaines
+                self._retenir_equipe(d.projet, {i: n for i, n in vus.items() if i not in self.compte["ids"]})
             self.travail = {"etat": "fini", "resultat": {**res, "nom_html": d.html.name}}
         except ERREURS as e:
             self.travail = {"etat": "erreur", "message": str(e)}
