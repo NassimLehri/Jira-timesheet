@@ -6,6 +6,7 @@ des personnes en regard. Plusieurs blocs successifs dans l'onglet sont acceptés
 import io
 import re
 import zipfile
+from collections import Counter
 from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
 
@@ -256,8 +257,8 @@ class Classeur:
                 meilleure = plage
         return meilleure
 
-    def _blocs(self, cellules, annee=None):
-        """{textes de la ligne: {jour: [codes]}} en supposant les dates en ligne."""
+    def _blocs(self, cellules, annee=None, colonne=None):
+        """{textes de la ligne: {jour: [codes]}} en supposant les dates en ligne. colonne : celle des noms, si elle est connue."""
         lignes = {}
         for (l, c), v in cellules.items():
             lignes.setdefault(l, {})[c] = v
@@ -275,7 +276,7 @@ class Classeur:
                 continue
             premiere = min(entete)
             textes = tuple(dict.fromkeys(str(v).strip() for c, v in sorted(lignes[l].items())
-                                         if c < premiere and isinstance(v, str) and normaliser(v)))
+                                         if (c < premiere if colonne is None else c == colonne) and isinstance(v, str) and normaliser(v)))
             if textes:
                 b = res.setdefault(textes, {})
                 for c, d in entete.items():
@@ -306,14 +307,18 @@ class Classeur:
             res.append(f"- ligne {l + 1}, {len(cs)} cellules : {', '.join(debut)}{'…' if len(cs) > 9 else ''}")
         return "\n".join(res) or "- aucune ligne d'au moins cinq cellules remplies"
 
-    def grille(self, onglets):
-        """Fusionne les onglets : {textes de la ligne: {jour: [codes]}}."""
+    def grille(self, onglets, colonne=""):
+        """Fusionne les onglets : {textes de la ligne: {jour: [codes]}}. colonne : lettre de la colonne des noms."""
+        if colonne and not re.fullmatch(r"[A-Z]{1,3}", colonne):
+            raise ErreurConges(f"Colonne des noms : une lettre est attendue, par exemple C, au lieu de « {colonne} ».")
         total, lus, self.ignores, self.details = {}, {}, [], []
         for o in onglets:
             cel = self.cellules(o)
             an = annee_onglet(o)
-            droit = self._blocs(cel, an)
-            tourne = self._blocs({(c, l): v for (l, c), v in cel.items()}, an)
+            droit = self._blocs(cel, an, _colonne(colonne) if colonne else None)
+            if colonne and not droit and self._blocs(cel, an):
+                raise ErreurConges(f"Onglet « {o} » : aucun nom dans la colonne {colonne}. Corrigez la colonne des noms.")
+            tourne = {} if droit and colonne else self._blocs({(c, l): v for (l, c), v in cel.items()}, an)
 
             def poids(b):
                 return sum(bool(v) for jours in b.values() for v in jours.values())
@@ -341,9 +346,9 @@ class Classeur:
 class Presences:
     """Interprète la grille pour les personnes vues dans Jira."""
 
-    def __init__(self, classeur, onglets, legende=None, correspondances=None):
+    def __init__(self, classeur, onglets, legende=None, correspondances=None, colonne=""):
         self.classeur, self.onglets = classeur, onglets
-        self.grille = classeur.grille(onglets)
+        self.grille = classeur.grille(onglets, colonne.strip().upper())
         self.ignores, self.details = classeur.ignores, classeur.details
         self.codes = {}
         for etat, codes in (legende or LEGENDE).items():
@@ -364,8 +369,10 @@ class Presences:
         return [*textes, *(f"{a} {b}" for a, b in zip(textes, textes[1:])), " ".join(textes)]
 
     def _lignes(self, personne):
-        cherche = normaliser(self.correspondances.get(normaliser(personne)) or personne)
-        mots = sorted(cherche.split())
+        return self._chercher(self.correspondances.get(normaliser(personne)) or personne)
+
+    def _chercher(self, nom):
+        mots = sorted(normaliser(nom).split())
         return [t for t in self.personnes if any(sorted(normaliser(n).split()) == mots for n in self._variantes(t))]
 
     def _bloc(self, personne):
@@ -378,7 +385,45 @@ class Presences:
                 res[d] = codes or res.get(d, [])
         return res or None
 
-    def rapprocher(self, noms):
+    def _libelles(self, connus):
+        """{ligne: prénom et nom}, sans l'équipe ni le rôle.
+
+        La colonne du nom est celle où l'on retrouve des personnes de Jira ; à défaut, celle qui varie le plus."""
+        lignes, places = list(self.personnes), Counter()
+        cherches = {" ".join(sorted(normaliser(n).split())) for n in connus}
+
+        def extrait(t, fin, taille):  # positions comptées depuis la fin : le rôle ou l'équipe peut manquer au début
+            return " ".join(t[len(t) - fin - taille:len(t) - fin]) if len(t) >= fin + taille else ""
+        for t in lignes:
+            for taille in (1, 2):
+                for fin in range(len(t) - taille + 1):
+                    if " ".join(sorted(normaliser(extrait(t, fin, taille)).split())) in cherches:
+                        places[fin, taille] += 1
+        if places:
+            place = places.most_common(1)[0][0]
+        else:
+            varie = {f: len({normaliser(extrait(t, f, 1)) for t in lignes} - {""}) for f in range(max(map(len, lignes), default=0))}
+            meilleur = max(varie, key=lambda f: varie[f], default=None)
+            seuls = [f for f in varie if varie[f] == varie[meilleur]]
+            # Un nom et un prénom peuvent occuper deux colonnes ; au-delà, rien ne permet de choisir.
+            place = (seuls[0], len(seuls)) if len(seuls) <= 2 and seuls[-1] - seuls[0] == len(seuls) - 1 else None
+        return {t: (place and extrait(t, *place)) or " ".join(t) for t in lignes}
+
+    def _ecarter_conflits(self, connus):
+        """Retire les choix manuels qui visent la ligne d'une autre personne connue : {personne: nom de la ligne}."""
+        conflits = {}
+        for n in connus:
+            choix = self.correspondances.get(normaliser(n))
+            if choix:
+                visees = set(self._chercher(choix))
+                autre = next((a for a in connus if normaliser(a) != normaliser(n) and visees & set(self._chercher(a))), None)
+                if autre:
+                    conflits[n] = autre
+        for n in conflits:
+            del self.correspondances[normaliser(n)]
+        return conflits
+
+    def rapprocher(self, noms, libelles, connus, conflits):
         """Pour chaque nom Jira : retrouvé ou non, avec une proposition si une seule ligne ressemble."""
         def ressemble(nom, textes):
             mots = normaliser(nom).split()
@@ -395,13 +440,15 @@ class Presences:
                     else:
                         return True
             return False
-        prises = {t for n in noms for t in self._lignes(n)}
+        prises = {t for n in connus for t in self._lignes(n)}
         libres = [t for t in self.personnes if t not in prises]
         res = []
         for n in noms:
             trouve = self._bloc(n) is not None
-            propose = "" if trouve else self._proposition(n, noms, libres, ressemble)
-            res.append({"nom": n, "trouve": trouve, "propose": propose})
+            propose = "" if trouve or n in conflits else self._proposition(n, connus, libres, ressemble)
+            choix = self._lignes(n) if normaliser(n) in self.correspondances else []
+            res.append({"nom": n, "trouve": trouve, "propose": libelles.get(propose, ""), "conflit": conflits.get(n, ""),
+                        "choix": libelles[choix[0]] if choix else ""})
         return res
 
     @staticmethod
@@ -409,7 +456,7 @@ class Presences:
         candidats = [t for t in libres if ressemble(nom, t)]
         if len(candidats) != 1 or sum(ressemble(n, candidats[0]) for n in noms) != 1:
             return ""
-        return " ".join(candidats[0])
+        return candidats[0]
 
     def etats(self, personne, jours):
         """({jour: absent|demi}, [remarques]) pour les jours ouvrés donnés."""
@@ -438,8 +485,12 @@ class Presences:
             notes.append(f"{personne} : valeurs contradictoires le {', '.join(contradictoires)}, rien n'est déduit")
         return etats, notes
 
-    def apercu(self, noms=None):
-        """Résumé pour contrôle ; noms : personnes Jira à rapprocher, si elles sont connues."""
+    def apercu(self, noms=None, autres=()):
+        """Résumé pour contrôle ; noms : personnes Jira à rapprocher, si elles sont connues ; autres : personnes
+        Jira hors du périmètre, dont la ligne ne doit pas être attribuée à quelqu'un d'autre."""
+        connus = list(dict.fromkeys([*(noms or []), *autres]))
+        conflits, libelles = self._ecarter_conflits(connus), self._libelles(connus)
+        siennes = {t for n in connus for t in self._chercher(n)}
         jours = sorted({d for b in self.grille.values() for d in b})
         if not jours:
             raise ErreurConges("Les dates de la grille ne correspondent pas à l'année de l'onglet.")
@@ -452,8 +503,9 @@ class Presences:
                         codes[_code(v)] = codes.get(_code(v), 0) + 1
         return {
             "du": f"{jours[0]:%d/%m/%Y}", "au": f"{jours[-1]:%d/%m/%Y}",
-            "lignes": sorted({" ".join(t) for t in self.personnes}, key=normaliser),
-            "personnes": self.rapprocher(noms) if noms else None,
+            "lignes": sorted(set(libelles.values()), key=normaliser),
+            "libres": sorted({l for t, l in libelles.items() if t not in siennes}, key=normaliser),
+            "personnes": self.rapprocher(noms, libelles, connus, conflits) if noms else None,
             "codes": [{"code": c, "nombre": n, "sens": self.codes.get(c)}
                       for c, n in sorted(codes.items(), key=lambda x: -x[1])[:20]],
             "modifie": f"{self.classeur.modifie:%d/%m/%Y à %H:%M}" if self.classeur.modifie else None,

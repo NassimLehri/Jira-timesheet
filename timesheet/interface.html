@@ -15,7 +15,7 @@ main{padding:22px 20px 70px}
 section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:16px}
 h2{font-size:1.15rem;color:var(--blue);margin:0 0 12px}
 .aide{color:var(--muted);font-size:.9rem;margin:4px 0 0;font-weight:400}
-.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
 label.champ{display:block;font-weight:650;font-size:.93rem;min-width:0}
 input:not([type=checkbox]):not([type=radio]),select,textarea{display:block;width:100%;min-width:0;margin-top:5px;padding:9px 11px;border:1px solid var(--champ);border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-weight:400}
 textarea{min-height:74px;resize:vertical}
@@ -94,6 +94,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <label class="choix"><input type="radio" name="regle" value="fixe"> Toujours les onglets cochés</label>
 <div id="onglets" class="sous" style="margin-top:10px;padding-top:8px"></div><p class="aide" id="aide-onglets"></p></fieldset>
 <div class="grille" style="margin-top:14px">
+<label class="champ">Colonne des noms<input id="colonne-nom" placeholder="Automatique" maxlength="3" autocapitalize="characters" autocomplete="off"></label>
 <label class="champ">Codes « présent »<input id="l-present" value="1"></label>
 <label class="champ">Codes « absent »<input id="l-absent" value="C a"></label>
 <label class="champ">Codes « demi-journée »<input id="l-demi" value="0,5"></label>
@@ -255,7 +256,7 @@ document.querySelectorAll('[name=regle], #nom-onglet').forEach(e => e.addEventLi
   await enregistrerRegle();
   await choisirOnglets();
 })));
-['l-present', 'l-absent', 'l-demi'].forEach(id => $(id).addEventListener('change', () => {
+['colonne-nom', 'l-present', 'l-absent', 'l-demi'].forEach(id => $(id).addEventListener('change', () => {
   if ($('onglets').querySelector(':checked')) $('verifier-grille').click();
 }));
 // Onglets de la période : année du rapport, plus la précédente en janvier et la suivante en décembre.
@@ -305,6 +306,7 @@ const correspondances = new Map();  // nom Jira -> ligne de la grille
 function conges() {
   return {
     onglets: [...$('onglets').querySelectorAll(':checked')].map(c => c.value),
+    colonne: $('colonne-nom').value,
     legende: {present: $('l-present').value, absent: $('l-absent').value, demi: $('l-demi').value},
     correspondances: Object.fromEntries(correspondances),
     sans_conges: document.querySelector('[name=conges]:checked').value === 'non', motif_sans_conges: $('motif-sans').value,
@@ -314,25 +316,30 @@ function personnes(r) {
   if (!r.personnes) return [
     ...liste('Personnes de la grille', [r.lignes.join(', ') || 'aucune']),
     el('p', 'Connectez-vous à Jira et indiquez le projet et le mois pour vérifier que chacun est retrouvé.', {className: 'aide'})];
-  const manquants = r.personnes.filter(p => !p.trouve || correspondances.get(p.nom));
   const n = r.personnes.filter(p => p.trouve).length;
   const res = [el('h3', `${n} personne(s) Jira sur ${r.personnes.length} retrouvée(s) dans la grille`)];
-  if (!manquants.length) return res;
-  res.push(el('p', 'Pour les autres, choisissez leur ligne. Sans choix, leurs congés ne seront pas déduits et le rapport le signalera.', {className: 'aide'}));
-  manquants.forEach(p => {
+  const choisir = p => {
     const l = el('label', p.nom, {className: 'champ'}), s = el('select');
     l.style.marginTop = '10px';
     s.add(new Option('Absent(e) de la grille', ''));
-    r.lignes.forEach(x => s.add(new Option(x, x)));
-    if (!correspondances.has(p.nom) && p.propose) {
+    r.libres.forEach(x => s.add(new Option(x, x)));
+    if (p.conflit) {
+      correspondances.delete(p.nom);
+      l.append(el('span', ` (choix retiré : c’était la ligne de ${p.conflit})`, {className: 'etat'}));
+    } else if (p.choix) correspondances.set(p.nom, p.choix);
+    else if (correspondances.get(p.nom) && !r.libres.includes(correspondances.get(p.nom))) correspondances.delete(p.nom);  // ligne disparue ou ancien libellé
+    if (!p.conflit && !p.choix && !correspondances.has(p.nom) && p.propose) {
       correspondances.set(p.nom, p.propose);
       l.append(el('span', ' (proposition à vérifier)', {className: 'etat'}));
     }
     s.value = correspondances.get(p.nom) || '';
-    s.addEventListener('change', () => correspondances.set(p.nom, s.value));
+    s.addEventListener('change', () => { correspondances.set(p.nom, s.value); $('verifier-grille').click(); });
     l.append(s);
-    res.push(l);
-  });
+    return l;
+  };
+  const manquants = r.personnes.filter(p => !p.trouve), choisis = r.personnes.filter(p => p.trouve && p.choix);
+  if (manquants.length) res.push(el('p', 'Pour les personnes ci-dessous, choisissez leur ligne. Sans choix, leurs congés ne seront pas déduits et le rapport le signalera.', {className: 'aide'}), ...manquants.map(choisir));
+  if (choisis.length) res.push(el('p', 'Lignes choisies à la main :', {className: 'aide'}), ...choisis.map(choisir));
   return res;
 }
 $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conges', async () => {
@@ -445,7 +452,7 @@ api('initial').then(async c => {
   $('version').textContent = 'Version ' + c.version + '.';
   $('url').value = c.url; $('racine').value = c.racine;
   $('utilisateur').value = c.utilisateur; $('projet').value = c.projet; $('mois').value = new Date().getMonth() + 1; $('annee').value = new Date().getFullYear();
-  $('nom-onglet').value = c.prefixe_onglets; choisirRegle(c.onglets_fixes.length ? 'fixe' : 'periode');
+  $('nom-onglet').value = c.prefixe_onglets; $('colonne-nom').value = c.colonne_nom; choisirRegle(c.onglets_fixes.length ? 'fixe' : 'periode');
   $('exclusions').value = c.exclusions; $('dossier').value = c.dossier_conges;
   porteeVoulue = c.portee === 'equipe' ? 'equipe' : 'moi';
   Object.entries(c.correspondances).forEach(([k, v]) => correspondances.set(k, v));

@@ -85,10 +85,46 @@ class Conges(unittest.TestCase):
         self.assertEqual((a["du"], a["au"]), ("01/12/2026", "31/12/2026"))
         self.assertNotIn("TOTAL", a["lignes"])
         self.assertEqual([(x["trouve"], x["propose"]) for x in a["personnes"]],
-                         [(True, ""), (False, "Equipe A PO Bruno"), (False, "")])
+                         [(True, ""), (False, "Bruno"), (False, "")])
         p.correspondances = {"bruno petit": "Equipe A PO Bruno"}
         self.assertEqual(p.etats("Bruno PETIT", self.jours), ({}, []))
         self.assertEqual(p.etats("Alice MARTIN", self.jours)[0], {L: "absent"})
+
+    def test_noms_sans_equipe_ni_role(self):
+        def ligne(role, nom, absent=None):
+            return ["Equipe A", role, nom, *["C" if d == absent else 1 for d in self.jours]]
+        lignes = [["", "", "", *self.jours], ligne("PIL", "Zoé Roy", L), ligne("PO", "Bruno Petit"), ligne("QA", "S. Salim", self.jours[1]),
+                  ligne("DEV", "Chloé Durand"), ligne("DEV", "Marc Blanc")]
+        tous = ["Bruno Petit", "Chloé Durand", "Marc Blanc", "S. Salim", "Zoé Roy"]
+        self.assertEqual(self.lire(lignes).apercu()["lignes"], tous)
+        a = self.lire(lignes).apercu(["Bruno PETIT"])
+        self.assertEqual((a["lignes"], a["libres"]), (tous, ["Chloé Durand", "Marc Blanc", "S. Salim", "Zoé Roy"]))
+        # Le compte connecté n'a pas de ticket : sa ligne n'est pas attribuable à une autre personne pour autant.
+        p = self.lire(lignes, correspondances={"Salma SALIM": "Equipe A PIL Zoé Roy"})
+        a = p.apercu(["Bruno PETIT", "Salma SALIM"], ["Zoé ROY"])
+        self.assertNotIn("Zoé Roy", a["libres"])
+        self.assertEqual((a["personnes"][1]["trouve"], a["personnes"][1]["conflit"]), (False, "Zoé ROY"))
+        p = self.lire(lignes, correspondances={"Salma SALIM": "Equipe A QA S. Salim"})  # ancien choix, avec le rôle
+        self.assertEqual(p.apercu(["Salma SALIM"])["personnes"][0]["choix"], "S. Salim")
+        p = self.lire(lignes, correspondances={"Salma SALIM": "S. Salim"})
+        self.assertEqual(p.etats("Salma SALIM", self.jours), ({self.jours[1]: "absent"}, []))
+        deux = [["", "", "", *self.jours]] + [["PO", n, m, *[1] * 5] for n, m in (("Roy", "Zoé"), ("Petit", "Bruno"), ("Blanc", "Marc"))]
+        self.assertEqual(self.lire(deux).apercu(["Zoé ROY"])["libres"], ["Blanc Marc", "Petit Bruno"])
+        self.assertEqual(self.lire(deux).apercu()["lignes"], ["Blanc Marc", "Petit Bruno", "Roy Zoé"])
+
+    def test_colonne_des_noms(self):
+        lignes = [["", "", "", "", *self.jours], ["Equipe A", "PIL", "Zoé Roy", "x", "C", 1, 1, 1, 1], ["Equipe A", "PO", "Bruno Petit", "x", *[1] * 5],
+                  ["TOTAL", "", "", "", *[1] * 5]]
+
+        def lire(colonne, **k):
+            return Presences(Classeur(demo.classeur(lignes), "g.xlsx"), ["Presences"], colonne=colonne, **k)
+        p = lire("c")
+        self.assertEqual(p.apercu()["lignes"], ["Bruno Petit", "Zoé Roy"])
+        self.assertEqual(p.etats("Zoé ROY", self.jours), ({L: "absent"}, []))
+        self.assertEqual(lire("C", correspondances={"Z. R.": "Equipe A PIL Zoé Roy"}).etats("Z. R.", self.jours)[0], {})
+        for mauvaise in ("Z", "3"):
+            with self.assertRaisesRegex(ErreurConges, "[Cc]olonne"):
+                lire(mauvaise)
 
     def test_onglets_periode(self):
         noms = ["Synthese", "Equipe A 2025", "Equipe A 2026", "Equipe A 2027", "CAF 2026"]

@@ -23,7 +23,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "14"
+VERSION = "15"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -33,7 +33,7 @@ REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
         "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
-        "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "legende": {},
+        "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "colonne_nom": "", "legende": {},
         # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
         "compte": "", "droits": {}}
 VALIDITE_DROITS = timedelta(days=30)
@@ -277,7 +277,7 @@ class Application:
             raise ErreurConges("Sélectionnez au moins un onglet.")
         legende = {k: q["legende"].get(k, "").split() for k in ("present", "absent", "demi")}
         noms = {str(k): str(v) for k, v in (q.get("correspondances") or {}).items() if v}
-        return Presences(self.classeur, q["onglets"], legende, noms)
+        return Presences(self.classeur, q["onglets"], legende, noms, q.get("colonne", ""))
 
     def droits(self, q):
         """Le compte connecté peut-il voir toute l'équipe sur ce projet ? forcer : redemander à Jira."""
@@ -361,9 +361,9 @@ class Application:
     def grille(self, q):
         presences = self._presences(q)
         choisis = [str(o) for o in q["onglets"]]
-        self._retenir(onglets=choisis, prefixe_onglets=self.config["prefixe_onglets"] or ("" if self.config["onglets_fixes"] else self._prefixe(choisis)),
+        self._retenir(onglets=choisis, colonne_nom=q.get("colonne", "").strip().upper(), prefixe_onglets=self.config["prefixe_onglets"] or ("" if self.config["onglets_fixes"] else self._prefixe(choisis)),
                       legende={str(k): str(v) for k, v in q["legende"].items()})
-        return {**presences.apercu(self._personnes(q)), "nom_onglet": self.config["prefixe_onglets"]}
+        return {**presences.apercu(self._personnes(q), [self.compte["nom"]] if self.compte else []), "nom_onglet": self.config["prefixe_onglets"]}
 
     def _demande(self, q):
         equipe = q.get("portee") == "equipe"
