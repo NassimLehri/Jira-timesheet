@@ -1,0 +1,86 @@
+# Rapport Timesheet Jira
+
+Application locale qui reprend l'agent « Rapport mensuel Timesheet » et la skill `live-rapport-timesheet` : elle lit Jira,
+déduit les congés confirmés et crée ou complète les rapports mensuels HTML et Markdown. Aucune IA n'intervient dans les calculs.
+
+## Démarrer
+
+Il faut Python 3.9 ou plus récent, sans autre installation, et un accès réseau à Jira (VPN si nécessaire).
+
+- Windows : double-cliquer sur `lancer.bat`
+- macOS ou Linux : `./lancer.command`
+- Essai avec un Jira fictif : `python app.py --demo`
+
+Le navigateur s'ouvre sur l'application, accessible uniquement depuis votre poste.
+
+## Utiliser
+
+1. **Connexion** : adresse de Jira et jeton d'accès personnel (Jira, votre profil, « Jetons d'accès personnels »).
+2. **Projet et période** : pour compléter des rapports existants, indiquez le dossier `Rapports` qui les contient déjà.
+   Par défaut, seuls les tickets du compte Jira connecté sont inclus ; « Toute l'équipe » les inclut tous et
+   n'est proposé qu'aux comptes ayant la permission « Administrer les projets » sur ce projet dans Jira.
+   Votre profil (administrateur ou non) est affiché et conservé pour chaque projet, avec la date de vérification. Le choix est mémorisé.
+   Chaque portée a ses propres fichiers : un rapport personnel, dont le nom finit par celui de la personne, ne remplace jamais
+   celui de l'équipe.
+3. **Congés** : collez le lien SharePoint du classeur (ou choisissez un fichier du poste), sélectionnez les onglets.
+   L'application cherche chaque personne Jira dans la grille et ne vous interroge que sur celles qu'elle ne retrouve pas.
+4. **Exclusions** : comptes techniques et personnes parties (rapport d'équipe seulement).
+5. **Semaines** : vérifiez ce qui sera ajouté, actualisé ou conservé, puis générez.
+
+### Lire le classeur dans SharePoint
+
+La dernière lecture réussie est refaite à chaque lancement, avec les mêmes onglets et la même légende. Un fichier choisi avec
+« Choisir le classeur » fait exception : le navigateur ne donne pas son emplacement. Pour le relire seul, indiquez son chemin.
+
+- **Lire dans SharePoint** (Windows avec Excel) : Excel ouvre le lien en arrière-plan, en lecture seule et macros désactivées,
+  avec le compte Office connecté. Une copie temporaire est lue puis supprimée.
+- **Passer par le navigateur** (tous systèmes) : le navigateur télécharge le fichier avec la session Microsoft et l'application le
+  lit dès son arrivée dans Téléchargements. Cette copie y reste ; supprimez-la si besoin.
+
+Un lien copié depuis la barre d'adresse (`Doc.aspx`) ne contient pas le dossier : l'application essaie la racine de la
+bibliothèque. Si le fichier est ailleurs, ouvrez « Excel ne trouve pas le fichier ? » et indiquez son dossier, qui sera mémorisé.
+
+## Règles appliquées
+
+| Sujet | Règle |
+|---|---|
+| Temps | Lundi à vendredi, 09:00 à 17:00, heure de Paris, hors jours fériés |
+| Attribution | Reconstituée depuis l'historique, de la création à la résolution, réouvertures comprises |
+| Fin de vie | Résolution renseignée, ou statut Done, Fermé, Terminé, Closed ou Canceled |
+| Sélection | Mis à jour dans les 14 jours précédant l'arrêt de la semaine ; exclus si Approuvé, Done, Fermé ou Terminé depuis avant |
+| Semaine | Appartient au mois de son lundi |
+| Archivage | Une semaine est archivée s'il ne lui restait aucun temps ouvré à son arrêt ; sinon elle est provisoire et sera actualisée |
+| Correction | Une semaine archivée n'est recalculée que si vous la cochez ; le rapport le mentionne, avec un motif facultatif |
+| Demi-journée | Moitiés 09:00–13:00 et 13:00–17:00. Si la moitié absente change le résultat, une fourchette est affichée |
+| Doute | Code inconnu, case vide, personne absente de la grille, historique incohérent : signalé, jamais deviné |
+
+Avant d'écrire, l'application compare les deux formats et vérifie que les archives sont identiques. En cas d'écart, rien n'est
+écrit. La version précédente est copiée dans `sauvegardes/`.
+
+## Confidentialité
+
+- Jira ne reçoit que des requêtes de lecture (GET) ; le classeur de congés n'est jamais modifié.
+- Les réglages (adresse de Jira, projet, période, dossier, lien et onglets des congés, exclusions, noms rapprochés de la grille) sont mémorisés
+  dans votre profil : `%APPDATA%\timesheet-jira\config.json` sous Windows. Ils survivent aux mises à jour de l'application.
+- Le jeton n'est mémorisé que si « Rester connecté sur ce poste » est coché, et seulement sous Windows : il est chiffré par Windows
+  et lisible uniquement depuis votre session. Le contenu du fichier de congés n'est jamais enregistré.
+- Le profil conservé est réutilisé pendant 30 jours sans interroger Jira. « Revérifier mon profil » l'actualise tout de suite. Il est
+  effacé si l'adresse de Jira ou le compte change.
+- « Oublier mes informations » efface le tout, sans toucher aux rapports.
+- L'application ne voit ni mot de passe ni jeton Microsoft : Excel ou le navigateur utilise la session de la personne.
+- Les rapports contiennent des données par personne : ne les réutilisez pas pour évaluer une performance individuelle.
+
+## Limites
+
+- Le contrôle du droit d'administrateur est fait par l'application, sur le poste de la personne. Il ne remplace pas les droits
+  Jira : quelqu'un qui peut consulter les tickets de l'équipe dans Jira le peut toujours, sans passer par l'application.
+- Jira Data Center ou Server (API v2) uniquement, pas Jira Cloud.
+- La grille doit contenir de vraies dates en ligne ou en colonne, avec les noms en regard.
+- Un Epic situé dans un autre projet n'est pas lu ; seule sa clé est affichée.
+
+## En cas de problème
+
+- **Certificat non reconnu** : définissez la variable `JIRA_CA` avec le chemin du certificat racine de l'entreprise (`.pem`).
+- **Redirection vers une page de connexion** : vérifiez le VPN et l'adresse exacte de Jira.
+
+Tests : `python -m unittest discover tests`

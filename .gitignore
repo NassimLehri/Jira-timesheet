@@ -1,0 +1,8 @@
+__pycache__/
+config.json
+Rapports/
+demo-rapports/
+.env*
+*.zip
+*.xlsx
+*.xlsm

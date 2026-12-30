@@ -1,0 +1,340 @@
+"""Lecture seule de la grille de présences (.xlsx / .xlsm), sans dépendance.
+
+La disposition est détectée : une ligne (ou une colonne) de dates, et les noms
+des personnes en regard. Plusieurs blocs successifs dans l'onglet sont acceptés.
+"""
+import io
+import re
+import zipfile
+from datetime import date, datetime, timedelta
+from xml.etree import ElementTree as ET
+
+from .calendrier import MOIS, lire_date_jira, normaliser
+
+LEGENDE = {"present": ["1"], "absent": ["C", "a"], "demi": ["0,5"]}  # valeurs proposées, modifiables
+DATES_MINI = 5
+
+
+class ErreurConges(Exception):
+    pass
+
+
+def _local(e):
+    return e.tag.rsplit("}", 1)[-1]
+
+
+def _colonne(ref):
+    n = 0
+    for c in re.match(r"[A-Z]+", ref).group():
+        n = n * 26 + ord(c) - 64
+    return n - 1
+
+
+def _code(valeur):
+    """Forme comparable d'une cellule : 1.0 -> « 1 », 0.5 -> « 0,5 », « C » -> « c »."""
+    t = str(valeur).strip().replace(",", ".")
+    try:
+        return f"{float(t):g}".replace(".", ",")
+    except ValueError:
+        return t.lower()
+
+
+class Classeur:
+    def __init__(self, donnees, nom):
+        self.nom, self.lecture = nom, None  # lecture : origine SharePoint, le cas échéant
+        try:
+            self._zip = zipfile.ZipFile(io.BytesIO(donnees))
+            classeur = self._xml("xl/workbook.xml")
+            rels = {r.get("Id"): r.get("Target") for r in self._xml("xl/_rels/workbook.xml.rels")}
+        except (zipfile.BadZipFile, KeyError, ET.ParseError):
+            raise ErreurConges("Classeur illisible : format .xlsx ou .xlsm attendu, sans mot de passe.")
+        self._feuilles, date1904 = {}, False
+        for e in classeur.iter():
+            if _local(e) == "sheet":
+                rid = next((v for k, v in e.attrib.items() if k.endswith("}id")), None)
+                cible = rels.get(rid, "")
+                self._feuilles[e.get("name")] = cible.lstrip("/") if cible.startswith("/") else "xl/" + cible
+            elif _local(e) == "workbookPr":
+                date1904 = e.get("date1904") in ("1", "true")
+        self._origine = date(1904, 1, 1) if date1904 else date(1899, 12, 30)
+        self._chaines = []
+        if "xl/sharedStrings.xml" in self._zip.namelist():
+            for si in self._xml("xl/sharedStrings.xml"):
+                self._chaines.append(self._texte(si))
+        self.modifie = None
+        try:
+            for e in self._xml("docProps/core.xml"):
+                if _local(e) == "modified" and e.text:
+                    self.modifie = lire_date_jira(e.text)
+        except (KeyError, ValueError, ET.ParseError):
+            pass
+
+    def _xml(self, nom):
+        return ET.fromstring(self._zip.read(nom))
+
+    @staticmethod
+    def _texte(noeud):
+        # Les annotations phonétiques (rPh) ne font pas partie du texte.
+        morceaux = []
+        for e in noeud:
+            if _local(e) == "t":
+                morceaux.append(e.text or "")
+            elif _local(e) == "r":
+                morceaux += [t.text or "" for t in e if _local(t) == "t"]
+        return "".join(morceaux)
+
+    @property
+    def onglets(self):
+        return list(self._feuilles)
+
+    def cellules(self, onglet):
+        """{(ligne, colonne): valeur}, cellules fusionnées étendues."""
+        if onglet not in self._feuilles:
+            raise ErreurConges(f"Onglet « {onglet} » introuvable.")
+        res, fusions = {}, []
+        try:
+            racine = self._xml(self._feuilles[onglet])
+        except (KeyError, ET.ParseError):
+            raise ErreurConges(f"Onglet « {onglet} » illisible.")
+        for e in racine.iter():
+            if _local(e) == "c" and e.get("r"):
+                v = next((x for x in e if _local(x) in ("v", "is")), None)
+                if v is None:
+                    continue
+                if _local(v) == "is":
+                    val = self._texte(v)
+                elif e.get("t") == "s":
+                    val = self._chaines[int(v.text)]
+                elif e.get("t") in ("str", "e", "b", "d"):
+                    val = v.text or ""
+                else:
+                    val = float(v.text) if v.text else ""
+                if val != "":
+                    res[int(re.search(r"\d+", e.get("r")).group()) - 1, _colonne(e.get("r"))] = val
+            elif _local(e) == "mergeCell":
+                fusions.append(e.get("ref"))
+        for ref in fusions:
+            a, _, b = ref.partition(":")
+            b = b or a
+            l1, l2 = (int(re.search(r"\d+", x).group()) - 1 for x in (a, b))
+            c1, c2 = _colonne(a), _colonne(b)
+            if (l1, c1) in res and (l2 - l1 + 1) * (c2 - c1 + 1) <= 400:
+                for l in range(l1, l2 + 1):
+                    for c in range(c1, c2 + 1):
+                        res[l, c] = res[l1, c1]
+        return res
+
+    def _date(self, v):
+        if isinstance(v, float):
+            return self._origine + timedelta(int(v)) if v == int(v) and 36000 < v < 73000 else None
+        t = str(v).strip()
+        for motif, forme in ((r"\d{4}-\d\d-\d\d", "%Y-%m-%d"), (r"\d\d?/\d\d?/\d{4}", "%d/%m/%Y")):
+            m = re.search(motif, t)
+            if m:
+                try:
+                    return datetime.strptime(m.group(), forme).date()
+                except ValueError:
+                    pass
+        return None
+
+    def _mois(self, v, annee):
+        """(année, mois) d'une cellule d'en-tête : date, ou texte « janvier 2026 »."""
+        d = self._date(v)
+        if d:
+            return d.year, d.month
+        mots = normaliser(v).split() if isinstance(v, str) else []
+        if mots and len(mots[0]) >= 3:
+            trouves = [i for i, m in enumerate(MOIS, 1) if normaliser(m).startswith(mots[0])]
+            an = next((int(m) for m in mots[1:] if re.fullmatch(r"20\d\d", m)), annee)
+            if len(trouves) == 1 and an:
+                return an, trouves[0]
+        return None
+
+    def _entete(self, ligne, mois):
+        """{colonne: jour} si la ligne est un en-tête de jours, sinon {}."""
+        dates = {c: d for c, v in ligne.items() if (d := self._date(v))}
+        if len(set(dates.values())) < DATES_MINI and mois:
+            # Numéros de jour (1, 2, 3…) sous une ligne de mois.
+            nums = {c: int(v) for c, v in ligne.items() if isinstance(v, float) and v == int(v) and 1 <= v <= 31}
+            dates = {}
+            for c, n in nums.items():
+                avant = [k for k in mois if k <= c]
+                if avant:
+                    try:
+                        dates[c] = date(*mois[max(avant)], n)
+                    except ValueError:
+                        return {}
+        suite = [dates[c] for c in sorted(dates)]
+        distincts = sorted(set(suite))
+        if len(distincts) < DATES_MINI or suite != sorted(suite):
+            return {}
+        # Une date par mois : c'est un titre ou un récapitulatif, pas une grille de jours.
+        return dates if (distincts[-1] - distincts[0]).days <= 4 * (len(distincts) - 1) else {}
+
+    def _blocs(self, cellules, annee=None):
+        """{textes de la ligne: {jour: [codes]}} en supposant les dates en ligne."""
+        lignes = {}
+        for (l, c), v in cellules.items():
+            lignes.setdefault(l, {})[c] = v
+        res, entete, mois, ligne_mois = {}, {}, {}, -9
+        for l in sorted(lignes):
+            neuf = self._entete(lignes[l], mois if l - ligne_mois <= 3 else {})
+            if neuf:
+                entete = neuf
+                continue
+            m = {c: x for c, v in lignes[l].items() if (x := self._mois(v, annee))}
+            if m:
+                mois, ligne_mois = m, l
+            if not entete:
+                continue
+            premiere = min(entete)
+            textes = tuple(dict.fromkeys(str(v).strip() for c, v in sorted(lignes[l].items())
+                                         if c < premiere and isinstance(v, str) and normaliser(v)))
+            if textes:
+                b = res.setdefault(textes, {})
+                for c, d in entete.items():
+                    b.setdefault(d, [])
+                    if c in lignes[l]:
+                        b[d].append(lignes[l][c])
+        return res
+
+    def grille(self, onglets):
+        """Fusionne les onglets : {textes de la ligne: {jour: [codes]}}."""
+        total = {}
+        for o in onglets:
+            cel = self.cellules(o)
+            an = re.search(r"20\d\d", o)
+            an = int(an.group()) if an else None
+            droit = self._blocs(cel, an)
+            tourne = self._blocs({(c, l): v for (l, c), v in cel.items()}, an)
+
+            def poids(b):
+                return sum(bool(v) for jours in b.values() for v in jours.values())
+            bloc = max(droit, tourne, key=poids)
+            if not bloc:
+                raise ErreurConges(f"Onglet « {o} » : aucune suite de dates reconnue, la grille n'a pas pu être lue.")
+            for textes, jours in bloc.items():
+                cible = total.setdefault(textes, {})
+                for d, codes in jours.items():
+                    cible.setdefault(d, []).extend(codes)
+        return total
+
+
+class Presences:
+    """Interprète la grille pour les personnes vues dans Jira."""
+
+    def __init__(self, classeur, onglets, legende=None, correspondances=None):
+        self.classeur, self.onglets = classeur, onglets
+        self.grille = classeur.grille(onglets)
+        self.codes = {}
+        for etat, codes in (legende or LEGENDE).items():
+            for c in codes:
+                if self.codes.setdefault(_code(c), etat) != etat:
+                    raise ErreurConges(f"Légende ambiguë : le code « {c} » a deux significations.")
+        self.correspondances = {normaliser(k): v for k, v in (correspondances or {}).items()}
+        # Les totaux, sprints et titres de la feuille ne sont pas des personnes.
+        self.personnes = {t: j for t, j in self.grille.items() if self._est_personne(j)}
+
+    def _est_personne(self, jours):
+        codes = [_code(v) for d, vs in jours.items() if d.weekday() < 5 for v in vs]
+        return bool(codes) and sum(c in self.codes for c in codes) * 2 >= len(codes)
+
+    @staticmethod
+    def _variantes(textes):
+        # Nom et prénom peuvent occuper deux colonnes voisines ; l'équipe ou le rôle précèdent parfois.
+        return [*textes, *(f"{a} {b}" for a, b in zip(textes, textes[1:])), " ".join(textes)]
+
+    def _lignes(self, personne):
+        cherche = normaliser(self.correspondances.get(normaliser(personne)) or personne)
+        mots = sorted(cherche.split())
+        return [t for t in self.personnes if any(sorted(normaliser(n).split()) == mots for n in self._variantes(t))]
+
+    def _bloc(self, personne):
+        """Jours de la personne, ou None si elle est absente de la grille ou ambiguë."""
+        res = {}
+        for t in self._lignes(personne):  # une ligne par onglet ou par bloc : elles se complètent
+            for d, codes in self.personnes[t].items():
+                if codes and res.get(d) and {*map(_code, codes)} != {*map(_code, res[d])}:
+                    return None  # deux lignes se contredisent : homonymes possibles
+                res[d] = codes or res.get(d, [])
+        return res or None
+
+    def rapprocher(self, noms):
+        """Pour chaque nom Jira : retrouvé ou non, avec une proposition si une seule ligne ressemble."""
+        def ressemble(nom, textes):
+            mots = normaliser(nom).split()
+            for v in self._variantes(textes):
+                g = normaliser(v).split()
+                # « Alice », « Alice M. » ou « A. MARTIN » : chaque mot en abrège un du nom, dont un entier.
+                if g and len(g) <= len(mots) and any(len(x) >= 3 and x in mots for x in g):
+                    reste = list(mots)
+                    for x in sorted(g, key=len, reverse=True):
+                        m = next((y for y in reste if y == x or (len(x) == 1 and y.startswith(x))), None)
+                        if m is None:
+                            break
+                        reste.remove(m)
+                    else:
+                        return True
+            return False
+        prises = {t for n in noms for t in self._lignes(n)}
+        libres = [t for t in self.personnes if t not in prises]
+        res = []
+        for n in noms:
+            trouve = self._bloc(n) is not None
+            propose = "" if trouve else self._proposition(n, noms, libres, ressemble)
+            res.append({"nom": n, "trouve": trouve, "propose": propose})
+        return res
+
+    @staticmethod
+    def _proposition(nom, noms, libres, ressemble):
+        candidats = [t for t in libres if ressemble(nom, t)]
+        if len(candidats) != 1 or sum(ressemble(n, candidats[0]) for n in noms) != 1:
+            return ""
+        return " ".join(candidats[0])
+
+    def etats(self, personne, jours):
+        """({jour: absent|demi}, [remarques]) pour les jours ouvrés donnés."""
+        bloc = self._bloc(personne)
+        if bloc is None:
+            return {}, [f"{personne} : absent(e) de la grille ou nom ambigu, aucune absence déduite"]
+        etats, inconnus, vides, contradictoires = {}, [], [], []
+        for j in jours:
+            codes = {_code(c) for c in bloc.get(j, [])}
+            if not codes:
+                vides.append(f"{j:%d/%m}")
+                continue
+            lus = {self.codes.get(c) for c in codes}
+            if None in lus:
+                inconnus.append(f"{j:%d/%m} (« {', '.join(sorted(c for c in codes if c not in self.codes))} »)")
+            elif len(lus) > 1:
+                contradictoires.append(f"{j:%d/%m}")
+            elif lus != {"present"}:
+                etats[j] = lus.pop()
+        notes = []
+        if vides:
+            notes.append(f"{personne} : présence non renseignée le {', '.join(vides)}, rien n'est déduit")
+        if inconnus:
+            notes.append(f"{personne} : code hors légende le {', '.join(inconnus)}, rien n'est déduit")
+        if contradictoires:
+            notes.append(f"{personne} : valeurs contradictoires le {', '.join(contradictoires)}, rien n'est déduit")
+        return etats, notes
+
+    def apercu(self, noms=None):
+        """Résumé pour contrôle ; noms : personnes Jira à rapprocher, si elles sont connues."""
+        jours = sorted({d for b in self.grille.values() for d in b})
+        codes = {}
+        blocs = [b for n in noms or [] if (b := self._bloc(n))] or list(self.personnes.values())
+        for b in blocs:
+            for d, vs in b.items():
+                for v in vs:
+                    if d.weekday() < 5:
+                        codes[_code(v)] = codes.get(_code(v), 0) + 1
+        return {
+            "du": f"{jours[0]:%d/%m/%Y}", "au": f"{jours[-1]:%d/%m/%Y}",
+            "lignes": sorted({" ".join(t) for t in self.personnes}, key=normaliser),
+            "personnes": self.rapprocher(noms) if noms else None,
+            "codes": [{"code": c, "nombre": n, "sens": self.codes.get(c)}
+                      for c, n in sorted(codes.items(), key=lambda x: -x[1])[:20]],
+            "modifie": f"{self.classeur.modifie:%d/%m/%Y à %H:%M}" if self.classeur.modifie else None,
+            "lecture": self.classeur.lecture,
+        }

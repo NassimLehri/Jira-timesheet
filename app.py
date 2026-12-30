@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Rapport Timesheet Jira : application locale. Lancement : python app.py [--demo]"""
+import argparse
+import json
+import os
+import re
+import secrets
+import socket
+import sys
+import threading
+import urllib.parse
+import webbrowser
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+if sys.version_info < (3, 9):
+    sys.exit("Python 3.9 ou plus récent est nécessaire.")
+
+from timesheet import calcul, coffre, service, sharepoint
+from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant, normaliser
+from timesheet.conges import Classeur, ErreurConges, Presences
+from timesheet.jira import ErreurJira, Jira
+
+ICI = Path(__file__).resolve().parent
+# Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
+CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
+ANCIENNE_CONFIG = ICI / "config.json"
+VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
+        "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {},
+        # Dernière lecture réussie du classeur, refaite au lancement suivant.
+        "lecture_conges": "", "chemin_conges": "", "onglets": [], "legende": {},
+        # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
+        "compte": "", "droits": {}}
+VALIDITE_DROITS = timedelta(days=30)
+TAILLE_MAX = 60 * 1024 * 1024
+ERREURS = (service.ErreurRapport, ErreurJira, ErreurConges, ValueError, OSError)
+
+
+class Application:
+    """État d'une session. Le jeton Jira et la grille de congés restent en mémoire."""
+
+    def __init__(self, demo=None):
+        self.cle = secrets.token_urlsafe(24)
+        # Lue au démarrage : la page et le programme sont toujours de la même version.
+        self.page = (ICI / "timesheet" / "interface.html").read_text("utf-8")
+        self.demo = demo
+        self.jira = self.compte = self.classeur = None
+        self.fichiers = {}
+        self.assignes = None, {}
+        self.travail = {"etat": "repos"}
+        self.verrou = threading.Lock()
+        self.config = dict(VIDE)
+        if demo:
+            self.config.update(url=demo["url"], racine=str(ICI / "demo-rapports"))
+        else:
+            fichier = CONFIG if CONFIG.exists() else ANCIENNE_CONFIG
+            try:
+                lu = json.loads(fichier.read_text("utf-8"))
+                self.config.update({k: lu[k] for k, v in VIDE.items() if isinstance(lu.get(k), type(v))})
+            except (ValueError, OSError, AttributeError):
+                pass
+
+    def _retenir(self, **valeurs):
+        """Mémorise les réglages dans le profil de la personne. Le jeton n'y est écrit que chiffré par Windows."""
+        self.config.update(valeurs)
+        if not self.demo:
+            CONFIG.parent.mkdir(parents=True, exist_ok=True)
+            CONFIG.write_text(json.dumps(self.config, ensure_ascii=False, indent=2), "utf-8")
+
+    def _projets(self, racine):
+        try:
+            texte = (Path(racine) / "contexte-equipes.yaml").read_text("utf-8")
+            return sorted(set(re.findall(r"(?m)^\s*(?:-\s*)?projet:\s*[\"']?([A-Z][A-Z0-9_]+)", texte)))
+        except (OSError, UnicodeDecodeError):
+            return []
+
+    def initial(self, _):
+        visible = {k: v for k, v in self.config.items() if k != "jeton"}
+        return {**visible, "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
+                "projets": self._projets(self.config["racine"]), "demo": self.demo,
+                "excel": sharepoint.excel_possible()}
+
+    def connexion(self, q):
+        url, jeton, utilisateur = q["url"].strip().rstrip("/"), q["jeton"].strip(), q.get("utilisateur", "").strip()
+        memorise = not jeton and self.config["jeton"]
+        if memorise:
+            if (url, utilisateur) != (self.config["url"], self.config["utilisateur"]):
+                raise ErreurJira("L'adresse ou l'identifiant a changé : saisissez de nouveau le jeton.")
+            try:
+                jeton = coffre.dechiffrer(self.config["jeton"], url)
+            except (OSError, ValueError):
+                self._retenir(jeton="")
+                raise ErreurJira("Le jeton mémorisé n'est plus lisible sur cette session Windows : saisissez-le de nouveau.")
+        client = Jira(url, jeton, utilisateur)
+        compte = client.moi()
+        self.jira, self.compte = client, compte
+        coffre_ok, alerte = self.config["jeton"] if memorise else "", ""
+        if q.get("memoriser") and not memorise and coffre.disponible() and not self.demo:
+            try:
+                coffre_ok = coffre.chiffrer(jeton, client.url)
+            except OSError:
+                alerte = "Windows n'a pas pu protéger le jeton : il n'est pas mémorisé."
+        ident = min(compte["ids"])
+        meme = (client.url, ident) == (self.config["url"], self.config["compte"])
+        self._retenir(url=client.url, utilisateur=utilisateur, jeton=coffre_ok, compte=ident,
+                      droits=self.config["droits"] if meme else {})
+        return {"nom": compte["nom"], "memorise": bool(coffre_ok), "alerte": alerte}
+
+    def oublier(self, _):
+        self.jira, self.assignes = None, (None, {})
+        self._retenir(**VIDE)
+        return {}
+
+    def classeur_chemin(self, q):
+        chemin = q["chemin"].strip().strip('"')
+        if re.match(r"https?:", chemin):
+            raise ErreurConges("Collez ce lien dans le champ « Lien SharePoint ».")
+        p = Path(chemin).expanduser()
+        if p.suffix.lower() not in (".xlsx", ".xlsm") or not p.is_file():
+            raise ErreurConges("Fichier .xlsx ou .xlsm introuvable à cet emplacement.")
+        res = self.classeur_octets(p.read_bytes(), p.name)
+        self._retenir(lecture_conges="classeur_chemin", chemin_conges=str(p))
+        return res
+
+    def classeur_envoye(self, donnees, nom):
+        """Fichier choisi dans le navigateur : son emplacement est inconnu, il ne peut pas être relu seul."""
+        res = self.classeur_octets(donnees, nom)
+        self._retenir(lecture_conges="")
+        return res
+
+    def _sharepoint(self, q, lire, action):
+        dossier = str(q.get("dossier", "")).strip()
+        lien = sharepoint.Lien(q["lien"], dossier).url
+        donnees, nom, origine = lire(lien)
+        res = self.classeur_octets(donnees, nom)
+        self.classeur.lecture = f"lu dans SharePoint le {instant_long(maintenant(), True)}"
+        self._retenir(lien_conges=lien, dossier_conges=dossier, lecture_conges=action)
+        return {**res, "origine": origine}
+
+    def sharepoint_excel(self, q):
+        res = self._sharepoint(q, lambda l: sharepoint.lire_par_excel(l, q.get("dossier", "")), "sharepoint_excel")
+        # La copie est écrite par Excel : sa date interne ne prouve pas la dernière modification réelle.
+        self.classeur.modifie = None
+        return res
+
+    def sharepoint_navigateur(self, q):
+        return self._sharepoint(q, sharepoint.lire_par_navigateur, "sharepoint_navigateur")
+
+    def classeur_octets(self, donnees, nom):
+        self.classeur = Classeur(donnees, nom)
+        return {"nom": nom, "onglets": self.classeur.onglets}
+
+    def _presences(self, q):
+        if not self.classeur:
+            raise ErreurConges("Choisissez d'abord le fichier de congés.")
+        if not q.get("onglets"):
+            raise ErreurConges("Sélectionnez au moins un onglet.")
+        legende = {k: q["legende"].get(k, "").split() for k in ("present", "absent", "demi")}
+        noms = {str(k): str(v) for k, v in (q.get("correspondances") or {}).items() if v}
+        return Presences(self.classeur, q["onglets"], legende, noms)
+
+    def droits(self, q):
+        """Le compte connecté peut-il voir toute l'équipe sur ce projet ? forcer : redemander à Jira."""
+        projet = q.get("projet", "").strip().upper()
+        erreur = ""
+        if self.jira and re.fullmatch(r"[A-Z][A-Z0-9_]+", projet):
+            try:
+                self._est_admin(projet, bool(q.get("forcer")))
+            except ErreurJira as e:
+                erreur = str(e)
+        connu = self.config["droits"].get(projet) or {}
+        date = self._date_droits(connu)
+        return {"admin": connu.get("admin") if date else None, "verifie": instant_long(date, True) if date else "",
+                "erreur": erreur, "connecte": bool(self.jira)}
+
+    @staticmethod
+    def _date_droits(connu):
+        try:
+            return datetime.fromisoformat(connu["verifie"]) if isinstance(connu["admin"], bool) else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def _est_admin(self, projet, forcer=False):
+        """Profil conservé s'il a moins de VALIDITE_DROITS, sinon demandé à Jira puis conservé."""
+        connu = self.config["droits"].get(projet) or {}
+        date = self._date_droits(connu)
+        if date and not forcer and timedelta(0) <= maintenant() - date < VALIDITE_DROITS:
+            return connu["admin"]
+        admin = self.jira.administre(projet)
+        self._retenir(droits={**self.config["droits"], projet: {"admin": admin, "verifie": maintenant().isoformat()}})
+        return admin
+
+    def _exiger_admin(self, projet):
+        if not self._est_admin(projet):
+            raise ErreurJira(f"« Toute l'équipe » est réservé aux administrateurs du projet {projet} dans Jira.")
+
+    def _personnes(self, q):
+        """Personnes assignées dans Jira sur la période, hors exclusions ; None si le périmètre est incomplet."""
+        projet = q.get("projet", "").strip().upper()
+        if not (self.jira and re.fullmatch(r"[A-Z][A-Z0-9_]+", projet) and q.get("mois") and q.get("annee")):
+            return None
+        if q.get("portee") != "equipe":
+            return [self.compte["nom"]]
+        self._exiger_admin(projet)
+        lundi = debut(lundis_du_mois(int(q["annee"]), int(q["mois"]))[0])
+        cle = (self.jira, projet, lundi)
+        if self.assignes[0] != cle:
+            tickets, _ = self.jira.chercher(
+                f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{lundi - calcul.FENETRE:%Y-%m-%d %H:%M}" '
+                "ORDER BY key ASC", ["assignee"])
+            qui = [t["fields"].get("assignee") or {} for t in tickets]
+            self.assignes = cle, {a["displayName"]: a.get("key") or a.get("name") or "" for a in qui if a.get("displayName")}
+        exclusions = calcul.Exclusions(q.get("exclusions", ""))
+        return sorted((n for n, i in self.assignes[1].items()
+                       if exclusions.limite(calcul.Segment(lundi, calcul.FIN, i, n)) > lundi), key=normaliser)
+
+    def grille(self, q):
+        presences = self._presences(q)
+        self._retenir(onglets=[str(o) for o in q["onglets"]], legende={str(k): str(v) for k, v in q["legende"].items()})
+        return presences.apercu(self._personnes(q))
+
+    def _demande(self, q):
+        equipe = q.get("portee") == "equipe"
+        racine = Path(q["racine"].strip().strip('"')).expanduser()
+        if not racine.is_absolute():
+            racine = ICI / racine
+        d = service.Demande(q["projet"], int(q["annee"]), int(q["mois"]), racine,
+                            q.get("exclusions", "") if equipe else "", compte=None if equipe else self.compte,
+                            corrections=q.get("corrections") or {})
+        if equipe:
+            self._exiger_admin(d.projet)
+        self._retenir(racine=str(racine), projet=d.projet, mois=str(d.mois), annee=str(d.annee), exclusions=q.get("exclusions", ""),
+                      portee="equipe" if equipe else "moi",
+                      correspondances={str(k): str(v) for k, v in (q.get("correspondances") or {}).items()})
+        return d
+
+    def semaines(self, q):
+        if not self.jira:
+            raise ErreurJira("Connectez-vous d'abord à Jira.")
+        d = self._demande(q)
+        nom = self.jira.projet(d.projet)
+        return {"projet": nom, "dossier": str(d.dossier), "semaines": service.etat_semaines(d, maintenant())["semaines"]}
+
+    def generer(self, q):
+        if not self.jira:
+            raise ErreurJira("Connectez-vous d'abord à Jira.")
+        d, client = self._demande(q), self.jira
+        if q.get("sans_conges"):
+            d.motif_sans_conges = " ".join(q.get("motif_sans_conges", "").split())
+        else:
+            d.presences = self._presences(q)
+        with self.verrou:
+            if self.travail["etat"] == "encours":
+                raise service.ErreurRapport("Une génération est déjà en cours.")
+            self.travail = {"etat": "encours", "message": "Démarrage…"}
+        threading.Thread(target=self._executer, args=(d, client), daemon=True).start()
+        return self.travail
+
+    def _executer(self, d, client):
+        def progres(texte):
+            self.travail = {"etat": "encours", "message": texte}
+        try:
+            res = service.generer(d, client, maintenant(), progres)
+            for f in (d.html, d.md):
+                self.fichiers[f.name] = f
+            self.travail = {"etat": "fini", "resultat": {**res, "nom_html": d.html.name, "nom_md": d.md.name}}
+        except ERREURS as e:
+            self.travail = {"etat": "erreur", "message": str(e)}
+        except Exception as e:  # le fil ne doit pas mourir en silence
+            import traceback
+            traceback.print_exc()
+            self.travail = {"etat": "erreur", "message": f"Erreur inattendue ({type(e).__name__}: {e}). Aucun détail secret n'est "
+                            "journalisé ; voir la fenêtre de lancement."}
+
+    def suivi(self, _):
+        return self.travail
+
+
+ROUTES = {"initial", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "grille", "semaines", "generer", "suivi"}
+
+
+class Requete(BaseHTTPRequestHandler):
+    app = None
+
+    def log_message(self, *a):
+        pass
+
+    def _envoyer(self, code, corps, type_, **entetes):
+        self.send_response(code)
+        self.send_header("Content-Type", type_)
+        self.send_header("Content-Length", str(len(corps)))
+        for k, v in {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                     "Referrer-Policy": "no-referrer", **entetes}.items():
+            self.send_header(k.replace("_", "-"), v)
+        self.end_headers()
+        self.wfile.write(corps)
+
+    def _json(self, code, objet):
+        self._envoyer(code, json.dumps(objet, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _hote_valide(self):
+        port = self.server.server_address[1]
+        if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return True
+        self._json(403, {"erreur": "Hôte refusé."})
+        return False
+
+    def do_GET(self):
+        if not self._hote_valide():
+            return
+        chemin = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        if chemin == "/":
+            page = self.app.page.replace("__CLE__", self.app.cle)
+            return self._envoyer(200, page.encode(), "text/html; charset=utf-8", Content_Security_Policy=
+                                 "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
+        f = self.app.fichiers.get(chemin.removeprefix("/rapport/"))
+        if chemin.startswith("/rapport/") and f and f.exists():
+            type_ = "text/html" if f.suffix == ".html" else "text/plain"
+            # Origine isolée : un rapport ne peut pas appeler l'application.
+            return self._envoyer(200, f.read_bytes(), type_ + "; charset=utf-8", Content_Security_Policy=
+                                 "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals")
+        self._json(404, {"erreur": "Page introuvable."})
+
+    def do_POST(self):
+        if not self._hote_valide():
+            return
+        if not secrets.compare_digest(self.headers.get("X-Cle", ""), self.app.cle):
+            return self._json(403, {"erreur": "Session expirée : rechargez la page."})
+        try:
+            taille = int(self.headers.get("Content-Length", 0))
+            if taille > TAILLE_MAX:
+                self.close_connection = True
+                return self._json(413, {"erreur": "Fichier trop volumineux (60 Mo maximum)."})
+            corps, action = self.rfile.read(taille), self.path.removeprefix("/api/")
+            if action == "classeur":
+                nom = urllib.parse.unquote(self.headers.get("X-Nom", "classeur"))
+                return self._json(200, self.app.classeur_envoye(corps, nom))
+            if action not in ROUTES:
+                return self._json(404, {"erreur": "Action inconnue."})
+            self._json(200, getattr(self.app, action)(json.loads(corps or b"{}")))
+        except KeyError as e:
+            self._json(400, {"erreur": f"Paramètre manquant : {e}"})
+        except ERREURS as e:
+            self._json(400, {"erreur": str(e)})
+
+
+class Serveur(ThreadingHTTPServer):
+    # Sous Windows, SO_REUSEADDR laisserait deux applications partager le même port.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def creer_serveur(port=0, demo=None):
+    app = Application(demo)
+    serveur = Serveur(("127.0.0.1", port), type("R", (Requete,), {"app": app}))
+    return serveur, app
+
+
+def main():
+    p = argparse.ArgumentParser(description="Rapport Timesheet Jira (application locale, lecture seule sur Jira)")
+    p.add_argument("--demo", action="store_true", help="utiliser un Jira fictif, sans accès réseau")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--sans-navigateur", action="store_true")
+    a = p.parse_args()
+    infos = None
+    if a.demo:
+        import demo
+        infos = demo.demarrer()
+    try:
+        serveur, _ = creer_serveur(a.port, infos)
+    except OSError:
+        print("Une autre fenêtre de l'application est déjà ouverte : fermez-la si elle ne sert plus.")
+        serveur, _ = creer_serveur(0, infos)
+    adresse = f"http://127.0.0.1:{serveur.server_address[1]}/"
+    print(f"Rapport Timesheet : {adresse}\nGardez cette fenêtre ouverte ; Ctrl+C pour arrêter.", flush=True)
+    if not a.sans_navigateur:
+        webbrowser.open(adresse)
+    try:
+        serveur.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

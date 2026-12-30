@@ -1,0 +1,372 @@
+"""Lancement : python -m unittest discover tests   (données entièrement fictives)"""
+import json
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import app
+import demo
+from timesheet import calcul, coffre, rapport, service, sharepoint
+from timesheet.calendrier import duree, feries, lire_date_jira, lundis_du_mois, ouvre, temps_ouvre, titre_semaine
+from timesheet.conges import Classeur, ErreurConges, Presences
+from timesheet.jira import ErreurJira, Jira, noms_sprints
+
+L = date(2026, 12, 7)
+DT = datetime
+
+
+class Calendrier(unittest.TestCase):
+    def test_feries(self):
+        self.assertEqual({f"{d:%d/%m}" for d in feries(2026)},
+                         {"01/01", "06/04", "01/05", "08/05", "14/05", "25/05", "14/07", "15/08", "01/11", "11/11", "25/12"})
+
+    def test_heure_paris(self):
+        self.assertEqual(lire_date_jira("2026-07-01T10:00:00.000+0000"), DT(2026, 7, 1, 12))
+        self.assertEqual(lire_date_jira("2026-12-01T10:00:00.000+0100"), DT(2026, 12, 1, 10))
+        self.assertEqual(lire_date_jira("2026-10-25T01:00:00Z"), DT(2026, 10, 25, 2))
+
+    def test_semaine_a_cheval(self):
+        self.assertEqual(lundis_du_mois(2026, 12)[-1], date(2026, 12, 28))
+        self.assertEqual(lundis_du_mois(2027, 1)[0], date(2027, 1, 4))
+        self.assertEqual(titre_semaine(date(2026, 12, 28), DT(2027, 1, 4)),
+                         "Semaine du 28 décembre 2026 au 3 janvier 2027 — arrêtée au 3 janvier à 23:59")
+
+    def test_noel_exclu(self):
+        self.assertFalse(ouvre(date(2026, 12, 25)))
+        self.assertEqual(temps_ouvre([(DT(2026, 12, 21), DT(2026, 12, 28))]), (32 * 3600,) * 2)
+
+    def test_demi_journee(self):
+        p = {L: "demi"}
+        self.assertEqual(duree(*temps_ouvre([(DT(2026, 12, 7), DT(2026, 12, 8))], p)), "4 h")
+        self.assertEqual(duree(*temps_ouvre([(DT(2026, 12, 7, 9), DT(2026, 12, 7, 15))], p)), "entre 2 h et 4 h")
+
+
+class Conges(unittest.TestCase):
+    jours = [L + timedelta(i) for i in range(5)]
+
+    def lire(self, lignes, **k):
+        return Presences(Classeur(demo.classeur(lignes), "x.xlsx"), ["Presences"], **k)
+
+    def test_grille_et_transposee(self):
+        lignes = demo.grille_demo(L)[1:]
+        n = max(map(len, lignes))
+        for g in (lignes, [[l[i] if i < len(l) else "" for l in lignes] for i in range(n)]):
+            p = self.lire(g)
+            self.assertEqual(p.etats("Alice Martin", self.jours), ({date(2026, 12, 9): "absent"}, []))
+            self.assertEqual(p.etats("Bruno PETIT", self.jours)[0], {date(2026, 12, 10): "demi"})
+            self.assertIn("absent(e) de la grille", p.etats("Chloé DURAND", self.jours)[1][0])
+
+    def test_rien_n_est_invente(self):
+        p = self.lire([["Nom", *self.jours], ["Zoé", 1, "RTT", "", "a", 1]])
+        etats, notes = p.etats("Zoé", self.jours)
+        self.assertEqual(etats, {date(2026, 12, 10): "absent"})
+        self.assertEqual(len(notes), 2)
+
+    def test_homonymes_et_correspondance(self):
+        p = self.lire([["Nom", *self.jours], ["Zoé", "C", 1, 1, 1, 1], ["Zoé", 1, 1, 1, 1, 1]])
+        self.assertEqual(p.etats("Zoé", self.jours)[0], {})
+        p = self.lire([["Nom", *self.jours], ["Z. Roy", "C", 1, 1, 1, 1]], correspondances={"Zoé ROY": "Z. Roy"})
+        self.assertEqual(p.etats("Zoé Roy", self.jours)[0], {L: "absent"})
+
+    def test_grille_avec_equipe_et_totaux(self):
+        jours = [date(2026, 12, 1) + timedelta(i) for i in range(31)]
+        un = [1] * 31
+        p = self.lire([["", "", "", *[date(2026, m, 1) for m in range(1, 13)]],
+                       ["Projet", "", "", *jours],
+                       ["Equipe A", "DEV", "Alice MARTIN", *["C" if d == L else 1 for d in jours]],
+                       ["Equipe A", "PO", "Bruno", *un], ["Equipe A", "DEV", "D. ROY", *un], ["Equipe A", "DEV", "E. ROY", *un],
+                       ["TOTAL", "", "", *[12] * 31]])
+        a = p.apercu(["Alice MARTIN", "Bruno PETIT", "Zoé ROY"])
+        self.assertEqual((a["du"], a["au"]), ("01/12/2026", "31/12/2026"))
+        self.assertNotIn("TOTAL", a["lignes"])
+        self.assertEqual([(x["trouve"], x["propose"]) for x in a["personnes"]],
+                         [(True, ""), (False, "Equipe A PO Bruno"), (False, "")])
+        p.correspondances = {"bruno petit": "Equipe A PO Bruno"}
+        self.assertEqual(p.etats("Bruno PETIT", self.jours), ({}, []))
+        self.assertEqual(p.etats("Alice MARTIN", self.jours)[0], {L: "absent"})
+
+    def test_numeros_de_jour(self):
+        p = self.lire([["", "novembre 2026", "", "", "décembre 2026", "", "", ""], ["Nom", 28, 29, 30, 1, 2, 3, 4],
+                       ["Zoé", "", "", 1, "C", 1, 1, 1]])
+        self.assertEqual(p.etats("Zoé", [date(2026, 11, 30), date(2026, 12, 1)]), ({date(2026, 12, 1): "absent"}, []))
+
+    def test_illisible(self):
+        with self.assertRaises(ErreurConges):
+            Classeur(b"pas un classeur", "x.xlsx")
+        with self.assertRaises(ErreurConges):
+            self.lire([["Nom", "lundi"], ["Zoé", 1]])
+
+
+class SharePoint(unittest.TestCase):
+    G = "3FCD3CDA-0000-4DC7-953A-F4F4D37218FB"
+    DOC = ("https://exemple.sharepoint.com/sites/EQUIPE/_layouts/15/Doc.aspx?sourcedoc=%7B" + G +
+           "%7D&file=Cong%C3%A9s-demo.xlsm&action=default&mobileredirect=true")
+
+    def test_liens(self):
+        self.assertTrue(sharepoint.Lien(self.DOC).candidats[0].endswith("/Documents partages/Congés-demo.xlsm"))
+        self.assertEqual(sharepoint.Lien(self.DOC, "Shared Documents/X").candidats[0].split("EQUIPE/")[1], "Shared Documents/X/Congés-demo.xlsm")
+        with self.assertRaises(ErreurConges):
+            sharepoint.Lien(self.DOC, "a|b")
+        l = sharepoint.Lien(self.DOC, "/Dossier/")
+        self.assertEqual(l.nom, "Congés-demo.xlsm")
+        self.assertEqual(l.candidats[0], "https://exemple.sharepoint.com/sites/EQUIPE/Documents partages/Dossier/Congés-demo.xlsm")
+        self.assertEqual(l.telechargement, "https://exemple.sharepoint.com/sites/EQUIPE/_layouts/15/download.aspx?UniqueId=" + self.G)
+        l = sharepoint.Lien("https://exemple.sharepoint.com/:x:/r/sites/E/Docs%20A/f.xlsx?d=w1&web=1")
+        self.assertEqual(l.candidats, ["https://exemple.sharepoint.com/sites/E/Docs A/f.xlsx"])
+        for mauvais in ("http://exemple.sharepoint.com/a.xlsx", "https://sharepoint.com.pirate.fr/a.xlsx", "https://exemple.sharepoint.com/x"):
+            with self.assertRaises(ErreurConges):
+                sharepoint.Lien(mauvais)
+
+    def test_excel(self):
+        def faux(env, delai):
+            Path(env["TS_COPIE"]).write_bytes(b"contenu")
+            return ["PID:1", "ECHEC:introuvable", "OK:" + env["TS_LIENS"].split("|")[1]]
+        self.assertEqual(sharepoint.lire_par_excel(self.DOC, lancer=faux)[:2], (b"contenu", "Congés-demo.xlsm"))
+        with self.assertRaisesRegex(ErreurConges, "navigateur"):
+            sharepoint.lire_par_excel(self.DOC, lancer=lambda e, d: ["ECHEC:refus"])
+
+    def test_navigateur(self):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "Congés-demo.xlsm").write_bytes(b"ancien")
+
+            def ouvrir(url):
+                (Path(t) / "autre.xlsx").write_bytes(b"x")
+                (Path(t) / "Congés-demo (1).xlsm").write_bytes(b"nouveau")
+            r = sharepoint.lire_par_navigateur(self.DOC, 5, t, ouvrir, 0.02)
+            self.assertEqual(r[:2], (b"nouveau", "Congés-demo.xlsm"))
+            with self.assertRaises(ErreurConges):
+                sharepoint.lire_par_navigateur(self.DOC, 0.1, t, lambda u: None, 0.02)
+
+
+class Selection(unittest.TestCase):
+    def lire(self, **k):
+        return calcul.lire_ticket(demo.ticket("DEMO-9", "t", DT(2026, 10, 1), **k), {"epic": None, "sprint": None}, {})
+
+    def test_reconstitution(self):
+        ref = DT(2026, 12, 14)
+        t = self.lire(maj=DT(2026, 12, 20), qui="a")
+        retenus, incertains = calcul.selectionner([t], ref)
+        self.assertEqual((len(retenus), incertains), (1, {"DEMO-9"}))
+        t = self.lire(maj=DT(2026, 12, 20), qui="a", evenements=[(DT(2026, 12, 10), "status", "In Progress")])
+        self.assertEqual(calcul.selectionner([t], ref)[1], set())
+        self.assertEqual(calcul.selectionner([self.lire(maj=DT(2026, 11, 20))], ref)[0], [])
+
+    def test_journal_incoherent(self):
+        b = demo.ticket("DEMO-9", "t", DT(2026, 12, 1), [(DT(2026, 12, 8, 10), "assignee", "b")], qui="a")
+        b["fields"]["assignee"] = {"key": "c", "displayName": "Chloé DURAND"}
+        t = calcul.lire_ticket(b, {"epic": None, "sprint": None}, {})
+        lignes, _ = calcul.calculer_semaine([t], L, DT(2026, 12, 14), calcul.Exclusions(""))
+        self.assertTrue(all("incohérent" in l.alertes[0] for l in lignes))
+
+    def test_depart(self):
+        t = self.lire(maj=DT(2026, 12, 9), qui="a")
+        lignes, _ = calcul.calculer_semaine([t], L, DT(2026, 12, 14), calcul.Exclusions("alice martin ; 2026-12-09"))
+        self.assertEqual(lignes[0].mini, 16 * 3600)
+
+    def test_sprints(self):
+        self.assertEqual(noms_sprints(["x.Sprint@1[id=1,name=Sprint, bis 3,startDate=2026,sequence=1]", {"name": "S4"}]),
+                         ["Sprint, bis 3", "S4"])
+
+
+class Bout_en_bout(unittest.TestCase):
+    def setUp(self):
+        self.serveur, url = demo.servir(demo.jeu(L))
+        self.addCleanup(self.serveur.server_close)
+        self.addCleanup(self.serveur.shutdown)
+        self.jira = Jira(url, demo.JETON, pause=0)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.racine = Path(tmp.name)
+        self.presences = Presences(Classeur(demo.classeur(demo.grille_demo(L)), "g.xlsx"), ["Presences"])
+
+    def generer(self, maintenant, **k):
+        k.setdefault("presences", self.presences)
+        k.setdefault("exclusions", "compte_auto")
+        self.d = service.Demande("DEMO", 2026, 12, self.racine, **k)
+        return service.generer(self.d, self.jira, maintenant)
+
+    def lignes(self, lundi=L):
+        sh, *_ = rapport.relire(self.d.html.read_text("utf-8"), self.d.md.read_text("utf-8"), lundis_du_mois(2026, 12))
+        return {(p, c): h for p, c, h in rapport.lignes_html(sh[lundi][0])}
+
+    def test_durees(self):
+        self.generer(DT(2026, 12, 14, 8))
+        self.assertEqual(self.lignes(), {
+            ("Alice MARTIN", "DEMO-10"): "18,5 h",   # jusqu'au jeudi 11:30, mercredi absent
+            ("Alice MARTIN", "DEMO-11"): "16 h",     # cède le ticket mercredi 13:00, jour d'absence
+            ("Bruno PETIT", "DEMO-11"): "16 h",      # 4 + demi-journée 4 + 8
+            ("Bruno PETIT", "DEMO-12"): "entre 16 h et 17 h",  # rouvert le jeudi à 10:00, demi-journée indéterminée
+            ("Chloé DURAND", "DEMO-13"): "35 h",
+        })
+        md = self.d.md.read_text("utf-8")
+        self.assertIn("Version souhaitée : Version 2.4", md)
+        self.assertIn("Chloé DURAND : absent(e) de la grille", md)
+
+    def test_portee(self):
+        self.generer(DT(2026, 12, 14, 8))
+        equipe, contenu = self.d.html, self.d.html.read_bytes()
+        toutes = self.lignes()
+        self.generer(DT(2026, 12, 14, 8), compte=self.jira.moi())
+        self.assertEqual(self.d.html.name, "rapport-demo-decembre-2026-alice-martin.html")
+        self.assertEqual(self.lignes(), {k: v for k, v in toutes.items() if k[0] == "Alice MARTIN"})
+        for f in (self.d.html, self.d.md):
+            self.assertNotIn("Bruno", f.read_text("utf-8"))
+            self.assertNotIn("Chloé", f.read_text("utf-8"))
+        self.assertEqual(equipe.read_bytes(), contenu)
+
+    def test_portee_par_defaut(self):
+        a = app.Application({"url": self.jira.url})
+        a.connexion({"url": self.jira.url, "jeton": demo.JETON})
+        q = {"projet": "DEMO", "mois": "12", "annee": "2026", "racine": str(self.racine)}
+        self.assertEqual(a._demande(q).personne, "Alice MARTIN")
+        self.assertEqual(a._personnes(q), ["Alice MARTIN"])
+        self.assertEqual(a._demande({**q, "portee": "equipe"}).personne, "")
+        self.assertEqual(len(a._personnes({**q, "portee": "equipe", "exclusions": "compte_auto"})), 3)
+        self.assertTrue(a.droits(q)["admin"])
+        self.serveur.RequestHandlerClass.admin = False
+        self.assertFalse(a.droits({**q, "forcer": True})["admin"])
+        q["portee"] = "equipe"
+        for action in (a.semaines, a.generer, a._personnes):
+            with self.assertRaisesRegex(ErreurJira, "réservé aux administrateurs"):
+                action({**q, "sans_conges": True, "motif_sans_conges": "x"})
+        self.assertFalse(any(self.racine.iterdir()))
+        self.assertTrue(a.semaines({**q, "portee": "moi"})["semaines"])
+
+    def test_cycle_de_vie(self):
+        self.generer(DT(2026, 12, 9, 12))
+        self.assertIn("arrêtée au 9 décembre à 12:00", self.d.md.read_text("utf-8"))
+        r = self.generer(DT(2026, 12, 14, 12))
+        self.assertIn("Semaine du 7 décembre : actualisée", r["semaines"])
+        avant = [f.read_text("utf-8") for f in (self.d.html, self.d.md)]
+        r = self.generer(DT(2026, 12, 21, 12))
+        self.assertIn("Semaine du 7 décembre : conservée à l'identique", r["semaines"])
+        lundis = lundis_du_mois(2026, 12)
+        apres = [f.read_text("utf-8") for f in (self.d.html, self.d.md)]
+        for i in (0, 1):
+            self.assertEqual(rapport.relire(*avant, lundis)[i][L], rapport.relire(*apres, lundis)[i][L])
+        self.generer(DT(2026, 12, 21, 13), corrections={"2026-12-07": ""})
+        md = self.d.md.read_text("utf-8")
+        self.assertIn("recalculée à la demande ; remplace la version arrêtée au 13 décembre à 23:59.", md)
+        self.assertNotIn("Motif :", md)
+        self.generer(DT(2026, 12, 21, 13), corrections={"2026-12-07": "congé oublié"})
+        self.assertIn("Motif : congé oublié", self.d.md.read_text("utf-8"))
+
+    def test_fichier_incoherent_preserve(self):
+        self.generer(DT(2026, 12, 14, 8))
+        self.d.html.write_text(self.d.html.read_text("utf-8").replace('<section class="week">', "<section>"), "utf-8")
+        contenu = self.d.html.read_bytes()
+        with self.assertRaises(service.ErreurRapport):
+            self.generer(DT(2026, 12, 15, 8))
+        self.assertEqual(self.d.html.read_bytes(), contenu)
+
+    def test_sans_conges(self):
+        with self.assertRaises(service.ErreurRapport):
+            self.generer(DT(2026, 12, 14, 8), presences=None)
+        self.generer(DT(2026, 12, 14, 8), presences=None, motif_sans_conges="SharePoint fermé")
+        self.assertIn("Non vérifiés (SharePoint fermé)", self.d.md.read_text("utf-8"))
+
+    def test_memorisation(self):
+        config = self.racine / "profil" / "config.json"
+        faux = {"disponible": lambda: True, "chiffrer": lambda t, u: u + "|" + t[::-1],
+                "dechiffrer": lambda t, u: t.split("|")[1][::-1]}
+        url = self.jira.url
+        with mock.patch.object(app, "CONFIG", config), mock.patch.object(app, "ANCIENNE_CONFIG", self.racine / "rien"), \
+                mock.patch.multiple(coffre, **faux):
+            a = app.Application()
+            self.assertTrue(a.connexion({"url": url + "/", "jeton": demo.JETON, "memoriser": True})["memorise"])
+            a.semaines({"projet": "DEMO", "mois": "12", "annee": "2026", "racine": str(self.racine), "portee": "equipe", "exclusions": "x ; 2026-07-01"})
+            self.assertNotIn(demo.JETON, config.read_text("utf-8"))
+            b = app.Application()
+            i = b.initial({})
+            self.assertNotIn("jeton", i)
+            self.assertEqual((i["projet"], i["mois"], i["annee"], i["exclusions"]), ("DEMO", "12", "2026", "x ; 2026-07-01"))
+            self.assertTrue(b.connexion({"url": url, "jeton": ""})["memorise"])
+            with self.assertRaisesRegex(ErreurJira, "a changé"):
+                b.connexion({"url": "https://autre.exemple.fr", "jeton": ""})
+            b.connexion({"url": url, "jeton": demo.JETON, "memoriser": False})
+            self.assertEqual(json.loads(config.read_text("utf-8"))["jeton"], "")
+            b.oublier({})
+            self.assertEqual(app.Application().initial({})["projet"], "")
+
+    def test_lecture_memorisee(self):
+        config, f = self.racine / "config.json", self.racine / "g.xlsx"
+        f.write_bytes(demo.classeur(demo.grille_demo(L)))
+        q = {"onglets": ["Presences"], "legende": {"present": "1", "absent": "C a", "demi": "0,5"}}
+        lien = SharePoint.DOC
+        with mock.patch.object(app, "CONFIG", config), mock.patch.object(app, "ANCIENNE_CONFIG", self.racine / "rien"):
+            a = app.Application()
+            with mock.patch.object(app.sharepoint, "lire_par_excel", lambda l, d: (f.read_bytes(), "g.xlsx", l)):
+                a.sharepoint_excel({"lien": lien})
+            a.grille(q)
+            i = app.Application().initial({})
+            self.assertEqual((i["lecture_conges"], i["lien_conges"], i["onglets"], i["legende"]),
+                             ("sharepoint_excel", lien, ["Presences"], q["legende"]))
+            a.classeur_chemin({"chemin": str(f)})
+            self.assertEqual(app.Application().initial({})["lecture_conges"], "classeur_chemin")
+            a.classeur_envoye(f.read_bytes(), "g.xlsx")
+            self.assertEqual(app.Application().initial({})["lecture_conges"], "")
+
+    def test_profil_conserve(self):
+        config, url = self.racine / "config.json", self.jira.url
+        q = {"projet": "DEMO", "mois": "12", "annee": "2026", "racine": str(self.racine), "portee": "equipe"}
+        vrai, appels = Jira.administre, []
+
+        def compter(jira, cle):
+            appels.append(cle)
+            return vrai(jira, cle)
+        with mock.patch.object(app, "CONFIG", config), mock.patch.object(app, "ANCIENNE_CONFIG", self.racine / "rien"), \
+                mock.patch.object(Jira, "administre", compter):
+            a = app.Application()
+            self.assertIsNone(a.droits(q)["admin"])
+            a.connexion({"url": url, "jeton": demo.JETON})
+            self.assertTrue(a.droits(q)["admin"])
+            b = app.Application()  # nouveau lancement
+            self.assertTrue(b.droits(q)["admin"])
+            b.connexion({"url": url, "jeton": demo.JETON})
+            for _ in range(3):
+                b.droits(q), b.semaines(q), b._personnes(q)
+            self.assertEqual(len(appels), 1)
+            self.serveur.RequestHandlerClass.admin = False
+            self.assertFalse(b.droits({**q, "forcer": True})["admin"])
+            with self.assertRaisesRegex(ErreurJira, "réservé aux administrateurs"):
+                b.semaines(q)
+            self.assertEqual(len(appels), 2)
+            self.serveur.RequestHandlerClass.admin = True
+            with mock.patch.object(app, "maintenant", lambda: DT.now() + timedelta(31)):
+                self.assertTrue(b.droits(q)["admin"])
+            self.assertEqual(len(appels), 3)
+            with mock.patch.object(Jira, "moi", lambda s: {"nom": "Autre", "ids": {"z"}}):
+                b.connexion({"url": url, "jeton": demo.JETON})
+            self.assertEqual(b.config["droits"], {})
+
+    def test_tampons_windows(self):
+        """Passage des tampons à DPAPI, avec une bibliothèque simulée."""
+        import ctypes
+        gardes = []
+
+        def inverser(entree, _, sel, *reste):
+            e, sortie = entree._obj, reste[-1]._obj
+            t = ctypes.create_string_buffer(ctypes.string_at(e.donnees, e.taille)[::-1])
+            gardes.append(t)
+            sortie.taille, sortie.donnees = e.taille, ctypes.addressof(t)
+            return 1
+        bib = mock.Mock(CryptProtectData=mock.Mock(side_effect=inverser), CryptUnprotectData=mock.Mock(side_effect=inverser))
+        with mock.patch.object(ctypes, "WinDLL", lambda *a, **k: bib, create=True):
+            c = coffre.chiffrer("jeton é", "https://j")
+            self.assertEqual(coffre.dechiffrer(c, "https://j"), "jeton é")
+        self.assertEqual(bib.LocalFree.call_count, 2)
+
+    def test_acces(self):
+        with self.assertRaises(ErreurJira) as c:
+            Jira(self.jira.url, "secret-faux", pause=0).moi()
+        self.assertNotIn("secret-faux", str(c.exception))
+        with self.assertRaises(ErreurJira):
+            Jira("http://jira.exemple.fr", "x")
+
+
+if __name__ == "__main__":
+    unittest.main()
