@@ -1,4 +1,4 @@
-"""Vue « Ma semaine » : où sont passés les jours du compte connecté. Lecture seule, rien n'est archivé.
+"""Vue « Ma semaine » : où sont passés les jours d'une personne. Lecture seule, rien n'est archivé.
 
 Les attributions suivent exactement les règles du rapport (calcul.calculer_semaine). La vue y ajoute les jours,
 et distingue le temps où le ticket était en cours dans Jira de celui où il était seulement attribué.
@@ -20,11 +20,13 @@ def categories(client):
         return {}
 
 
-def lire(client, projet, champs, seuil):
-    """Tickets du projet qui ont été attribués au compte connecté et modifiés depuis le seuil."""
+def lire(client, projet, champs, seuil, tout=False):
+    """Tickets du projet modifiés depuis le seuil : ceux qui ont été attribués au compte connecté, ou tous."""
     base = f'project = "{projet}" AND updated >= "{seuil:%Y-%m-%d %H:%M}"'
     demandes = ["summary", "issuetype", "created", "updated", "status", "resolution", "assignee", "parent",
                 *filter(None, (champs["epic"], champs["sprint"]))]
+    if tout:
+        return client.chercher(base + " ORDER BY key ASC", demandes, historique=True)
     try:
         return client.chercher(base + " AND assignee WAS currentUser() ORDER BY key ASC", demandes, historique=True)
     except ErreurJira as e:
@@ -32,6 +34,13 @@ def lire(client, projet, champs, seuil):
             raise
         # Recherche dans l'historique refusée par cette instance : tout le projet est lu, puis trié ici.
         return client.chercher(base + " ORDER BY key ASC", demandes, historique=True)
+
+
+def personnes(bruts, seuil):
+    """{identifiant: nom} des personnes à qui un ticket lu a été attribué depuis le seuil."""
+    alias = calcul.alias_personnes(bruts)
+    return {s.id: s.nom or s.id for b in bruts for s in
+            calcul.lire_ticket(b, {"epic": None, "sprint": None}, alias).attributions if s.id and s.fin > seuil}
 
 
 def _fusionner(intervalles):
@@ -57,12 +66,12 @@ def _blocs(intervalles, statut, actif, jours):
     return res
 
 
-def vue(client, projet, compte, lundi, maintenant, bruts, complet, champs, cats, presences=None):
+def vue(client, projet, compte, lundi, maintenant, bruts, complet, champs, cats, presences=None, exclusions=""):
     fin = debut(lundi + timedelta(7))
     arret = min(maintenant, fin)
     alias = calcul.alias_personnes(bruts)
     tickets = [calcul.lire_ticket(b, champs, alias) for b in bruts if not calcul.est_epic(b)]
-    lignes, notes = calcul.calculer_semaine(tickets, lundi, arret, calcul.Exclusions(""), presences,
+    lignes, notes = calcul.calculer_semaine(tickets, lundi, arret, calcul.Exclusions(exclusions), presences,
                                             {alias.get(i, i) for i in compte["ids"]})
     calcul.rattacher_epics(lignes, client, projet, champs)
 

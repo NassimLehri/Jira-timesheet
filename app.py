@@ -24,7 +24,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "21"
+VERSION = "22"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -60,6 +60,7 @@ class Application:
         self.assignes = None, {}
         self.lus = self.presences_lues = None  # dernière lecture pour « Ma semaine »
         self.verrou_semaine = threading.Lock()
+        self.equipe_connue = None, {}  # personnes dont un administrateur peut voir la semaine
         self.travail = {"etat": "repos"}
         self.verrou = threading.Lock()
         self.config = dict(VIDE)
@@ -345,9 +346,9 @@ class Application:
         self._retenir(droits={**self.config["droits"], projet: {"admin": admin, "verifie": maintenant().isoformat()}})
         return admin
 
-    def _exiger_admin(self, projet):
+    def _exiger_admin(self, projet, quoi="« Toute l'équipe » est réservé"):
         if not self._est_admin(projet):
-            raise ErreurJira(f"« Toute l'équipe » est réservé aux administrateurs du projet {projet} dans Jira.")
+            raise ErreurJira(f"{quoi} aux administrateurs du projet {projet} dans Jira.")
 
     def _personnes(self, q):
         """Personnes assignées dans Jira sur la période, hors exclusions ; None si le périmètre est incomplet."""
@@ -423,7 +424,38 @@ class Application:
         return {"projet": nom, "dossier": str(d.dossier), "semaines": service.etat_semaines(d, maintenant())["semaines"]}
 
     def semaine(self, q):
-        """« Ma semaine » : tickets du compte connecté, jour par jour. Rien n'est écrit."""
+        """Tickets du compte connecté, ou d'une autre personne pour un administrateur, jour par jour. Rien n'est écrit."""
+        projet, lundi, ici = self._semaine_demandee(q)
+        client, compte, qui = self.jira, self.compte, str(q.get("personne") or "")
+        autre = bool(qui) and qui not in compte["ids"]
+        if autre:
+            self._exiger_admin(projet, "La semaine d'une autre personne est réservée")
+        with self.verrou_semaine:
+            seuil = min(ici, debut(lundi + timedelta(7))) - calcul.FENETRE - timedelta(1)
+            l = self.lus
+            if q.get("forcer") or not l or l["qui"] != (client, projet) or autre > l["tout"] or l["seuil"] > seuil or ici - l["quand"] > VALIDITE_SEMAINE:
+                champs = client.champs()
+                bruts, complet = semaine.lire(client, projet, champs, seuil, autre)
+                if not bruts:
+                    client.projet(projet)  # une clé erronée donne une erreur claire plutôt qu'une semaine vide
+                l = self.lus = {"qui": (client, projet), "seuil": seuil, "tout": autre, "quand": ici, "bruts": bruts, "complet": complet,
+                                "champs": champs, "cats": semaine.categories(client)}
+            if autre:
+                equipe = self._retenir_equipe(projet, semaine.personnes(l["bruts"], debut(lundi)))
+                if qui not in equipe:
+                    raise ValueError("Cette personne n'a aucun ticket récent dans ce projet. Choisissez-en une autre dans la liste.")
+                compte = {"nom": equipe[qui], "ids": {qui}}
+            try:
+                presences, souci = self._presences_semaine(q, lundi), ""
+            except ErreurConges as e:
+                presences, souci = None, str(e)
+            res = semaine.vue(client, projet, compte, lundi, ici, l["bruts"], l["complet"], l["champs"], l["cats"], presences,
+                              q.get("exclusions", "") if autre else "")
+        if self.config["projet"] != projet:
+            self._retenir(projet=projet)
+        return {**res, "souci_conges": souci, "lu": f"{l['quand']:%H:%M}", "autre": compte["nom"] if autre else ""}
+
+    def _semaine_demandee(self, q):
         projet = q.get("projet", "").strip().upper()
         if not self.jira:
             raise ErreurJira("Connectez-vous d'abord à Jira.")
@@ -434,25 +466,32 @@ class Application:
         lundi = jour - timedelta(jour.weekday())
         if debut(lundi) > ici:
             raise ValueError("Cette semaine n'a pas encore commencé.")
-        client, compte = self.jira, self.compte
-        with self.verrou_semaine:
-            seuil = min(ici, debut(lundi + timedelta(7))) - calcul.FENETRE - timedelta(1)
-            l = self.lus
-            if q.get("forcer") or not l or l["qui"] != (client, projet) or l["seuil"] > seuil or ici - l["quand"] > VALIDITE_SEMAINE:
-                champs = client.champs()
-                bruts, complet = semaine.lire(client, projet, champs, seuil)
-                if not bruts:
-                    client.projet(projet)  # une clé erronée donne une erreur claire plutôt qu'une semaine vide
-                l = self.lus = {"qui": (client, projet), "seuil": seuil, "quand": ici, "bruts": bruts, "complet": complet,
-                                "champs": champs, "cats": semaine.categories(client)}
-            try:
-                presences, souci = self._presences_semaine(q, lundi), ""
-            except ErreurConges as e:
-                presences, souci = None, str(e)
-            res = semaine.vue(client, projet, compte, lundi, ici, l["bruts"], l["complet"], l["champs"], l["cats"], presences)
-        if self.config["projet"] != projet:
-            self._retenir(projet=projet)
-        return {**res, "souci_conges": souci, "lu": f"{l['quand']:%H:%M}"}
+        return projet, lundi, ici
+
+    def _retenir_equipe(self, projet, personnes):
+        """Complète la liste connue pour ce projet et la renvoie."""
+        cle = self.jira, projet
+        connues = self.equipe_connue[1] if self.equipe_connue[0] == cle else {}
+        self.equipe_connue = cle, {**connues, **personnes}
+        return self.equipe_connue[1]
+
+    def equipe(self, q):
+        """Personnes dont un administrateur du projet peut voir la semaine, hors exclusions."""
+        projet, lundi, _ = self._semaine_demandee(q)
+        self._exiger_admin(projet, "La semaine d'une autre personne est réservée")
+        if not q.get("connues"):
+            # Lecture légère, sans historique ; la semaine d'une personne complète la liste avec les anciens assignés.
+            tickets, _ = self.jira.chercher(
+                f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{debut(lundi) - calcul.FENETRE:%Y-%m-%d %H:%M}" '
+                "ORDER BY key ASC", ["assignee"])
+            qui = [t["fields"].get("assignee") or {} for t in tickets]
+            self._retenir_equipe(projet, {i: a.get("displayName") or i for a in qui if (i := a.get("key") or a.get("name"))})
+        exclusions = calcul.Exclusions(q.get("exclusions", ""))
+        gens = [(i, n) for i, n in self._retenir_equipe(projet, {}).items() if i not in self.compte["ids"]
+                and exclusions.limite(calcul.Segment(debut(lundi), calcul.FIN, i, n)) > debut(lundi)]
+        noms = [normaliser(n) for _, n in gens]
+        return {"personnes": [{"id": i, "nom": n if noms.count(normaliser(n)) == 1 else f"{n} ({i})"}
+                              for i, n in sorted(gens, key=lambda x: normaliser(x[1]))]}
 
     def _presences_semaine(self, q, lundi):
         if not self.classeur or q.get("sans_conges"):
@@ -499,7 +538,7 @@ class Application:
         return self.travail
 
 
-ROUTES = {"initial", "semaine", "ouvrir_reglages", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "choix_onglets", "grille", "semaines", "generer", "suivi"}
+ROUTES = {"initial", "semaine", "equipe", "ouvrir_reglages", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "choix_onglets", "grille", "semaines", "generer", "suivi"}
 
 
 class Requete(BaseHTTPRequestHandler):

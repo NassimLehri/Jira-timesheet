@@ -21,6 +21,7 @@ nav .point{display:inline-block;margin-left:8px;padding:0 7px;border-radius:9px;
 .barre{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .barre .titre{font-size:1.6rem;line-height:1.2;font-weight:600;margin:0 10px;color:var(--ink)}
 .barre .fin{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px}
+.qui{display:flex;align-items:center;gap:10px;margin-top:16px;font-weight:600}.qui select{width:auto;min-width:260px;max-width:100%;margin:0}
 .pas{padding:7px 13px;font-size:1.15rem;line-height:1.2}
 .phrase{font-size:1.08rem;margin:14px 0 18px;max-width:72ch}
 .frise{background:#fff;border:1px solid var(--line);border-radius:6px;transition:opacity .15s}.frise.attente{opacity:.45}
@@ -50,7 +51,7 @@ details.ticket>summary:hover{background:#f8fafb}details.ticket[open]>summary{bac
 .legende{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 0;color:var(--muted);font-size:.88rem}
 .legende i{display:inline-block;width:22px;height:12px;border:1px solid var(--blue);border-radius:2px;margin-right:7px;vertical-align:-1px}.legende i.plein{background:var(--blue)}
 nav button{white-space:nowrap}#voir-semaine{margin-top:14px}.rien{padding:34px 20px;text-align:center}
-@media(max-width:760px){nav{order:3;flex-basis:100%}nav button{padding:9px 11px 11px;font-size:.92rem}#version{padding-bottom:0}h1{padding-bottom:6px}.rang{grid-template-columns:minmax(0,1fr) 132px}.rang>.cases,.rang>.piste{grid-column:1/-1;grid-row:2}.jours>.lib,.jours>.heures{display:none}.epic .lib{grid-column:1}.bloc{font-size:.68rem;padding:0 3px}.jour{padding:7px 5px;font-size:.7rem}.barre .fin{margin-left:0}.barre .titre{flex-basis:100%;order:-1;margin:0 0 4px}}
+@media(max-width:760px){nav{order:3;flex-basis:100%}nav button{padding:9px 11px 11px;font-size:.92rem}#version{padding-bottom:0}nav .point{width:10px;height:10px;padding:0;font-size:0}h1{padding-bottom:6px}.rang{grid-template-columns:minmax(0,1fr) 132px}.rang>.cases,.rang>.piste{grid-column:1/-1;grid-row:2}.jours>.lib,.jours>.heures{display:none}.epic .lib{grid-column:1}.bloc{font-size:.68rem;padding:0 3px}.jour{padding:7px 5px;font-size:.7rem}.barre .fin{margin-left:0}.barre .titre{flex-basis:100%;order:-1;margin:0 0 4px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 main{padding:22px 20px 70px}
 section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:16px}
@@ -90,6 +91,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="barre"><button type="button" class="pas" id="s-avant" aria-label="Semaine précédente">‹</button><button type="button" class="pas" id="s-apres" aria-label="Semaine suivante">›</button>
 <h2 class="titre" id="s-titre" aria-live="polite"></h2>
 <div class="fin"><button type="button" id="s-actuelle">Cette semaine</button><button type="button" id="s-relire">Relire Jira</button><button type="button" class="principal" id="s-copier">Copier ma semaine</button></div></div>
+<label class="qui" id="s-zone-qui" hidden>Personne<select id="s-qui"></select></label>
 <p class="phrase" id="s-phrase"></p>
 <div class="msg" id="m-semaine" role="status"></div>
 <div class="frise" id="s-frise" hidden></div>
@@ -260,6 +262,7 @@ function majPoint() { $('point').hidden = !$('resume-jira').hidden && !$('resume
 
 // --- Ma semaine
 let semaine = null, lundi = '', demandeSemaine = 0, connecte = false, congesEnLecture = false;
+let admin = false, personne = '', equipeLue = {}, demandeEquipe = 0;  // un administrateur du projet peut voir la semaine des autres
 const TONS = ['#1f5fa8', '#8a3f73', '#23704a', '#96590a', '#14707b', '#a63d2b'], tons = new Map();
 function ton(epic) {
   if (!epic) return '#566773';
@@ -274,6 +277,34 @@ function titreSemaine(iso) {
   const ma = MOIS[a.getMonth()], mb = MOIS[b.getMonth()], ya = a.getFullYear(), yb = b.getFullYear();
   return `Semaine du ${a.getDate()}${ma !== mb ? ' ' + ma : ''}${ya !== yb ? ' ' + ya : ''} au ${b.getDate()} ${mb} ${yb}`;
 }
+const nomChoisi = () => $('s-qui').selectedOptions[0]?.textContent || '';
+function remplirEquipe(gens) {
+  const garder = personne && !gens.some(g => g.id === personne) ? [{id: personne, nom: nomChoisi()}] : [];
+  $('s-qui').replaceChildren(el('option', 'Moi', {value: ''}), ...[...garder, ...gens].map(g => el('option', g.nom, {value: g.id})));
+  $('s-qui').value = personne;
+}
+function choisirAdmin(oui) {
+  admin = oui; $('s-zone-qui').hidden = !admin; $('t-semaine').textContent = admin ? 'Semaines' : 'Ma semaine';
+  if (admin) return chargerEquipe();
+  const autre = personne;
+  demandeEquipe++; equipeLue = {}; personne = ''; remplirEquipe([]);
+  if (autre) { semaine = null; chargerSemaine(); }
+}
+// La liste est relue si la semaine demandée est plus ancienne que celles déjà couvertes.
+async function chargerEquipe(connues = false) {
+  const projet = $('projet').value, exclusions = $('exclusions').value;
+  if (!admin || !connecte || !projet) return;
+  const couverte = equipeLue.projet === projet && equipeLue.exclusions === exclusions && equipeLue.lundi <= lundi;
+  if (couverte && !connues) return;
+  const n = ++demandeEquipe;
+  try {
+    const r = await api('equipe', {projet, exclusions, lundi, connues: couverte});
+    if (n !== demandeEquipe) return;
+    if (!couverte) equipeLue = {projet, exclusions, lundi};
+    remplirEquipe(r.personnes);
+  } catch (e) { if (n === demandeEquipe) message('m-semaine', 'Liste de l’équipe indisponible. ' + e.message, 'alerte'); }
+}
+$('s-qui').addEventListener('change', () => { personne = $('s-qui').value; chargerSemaine(); });
 async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = false) {
   lundi = cible;
   const n = ++demandeSemaine, actuelle = lundiDe(new Date());
@@ -286,14 +317,18 @@ async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = fal
     return $('m-semaine').append(allerReglages('Ouvrir les réglages'));
   }
   $('s-frise').classList.add('attente'); $('s-relire').disabled = true;
-  if (!semaine || semaine.lundi !== lundi) { message('m-semaine', 'Lecture de vos tickets dans Jira…'); $('s-phrase').textContent = ''; $('s-copier').disabled = true; }
+  const autreQui = semaine && semaine.personne !== personne;
+  if (autreQui) { $('s-frise').hidden = true; $('s-pied').replaceChildren(); }  // jamais la semaine d'une personne sous le nom d'une autre
+  $('s-copier').textContent = personne ? 'Copier cette semaine' : 'Copier ma semaine';
+  if (!semaine || autreQui || semaine.lundi !== lundi) { message('m-semaine', personne ? `Lecture des tickets de ${nomChoisi()} dans Jira… La première lecture de l’équipe est plus longue.` : 'Lecture de vos tickets dans Jira…'); $('s-phrase').textContent = ''; $('s-copier').disabled = true; }
   try {
-    const r = await api('semaine', {...demande(), lundi, forcer});
+    const r = await api('semaine', {...demande(), lundi, personne, forcer});
     if (n !== demandeSemaine) return;
-    semaine = r;
+    semaine = {...r, personne};
     message('m-semaine', '');
     $('voir-semaine').hidden = false;
     dessiner();
+    chargerEquipe(!!personne);
   } catch (e) {
     if (n !== demandeSemaine) return;
     semaine = null; $('voir-semaine').hidden = true; $('s-frise').hidden = true; $('s-pied').replaceChildren(); $('s-copier').disabled = true;
@@ -308,15 +343,16 @@ function allerReglages(texte) {
   return b;
 }
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+const aNom = r => r.autre ? 'à son nom' : 'à votre nom';
 function phrase(r) {
   const n = r.epics.reduce((s, e) => s + e.tickets.length, 0);
   if (!n) return '';
   const e = r.epics[0], nom = e.nom ? `« ${e.nom} »` : 'des tickets sans Epic';
-  if (!r.categories) return `${pluriel(n, 'ticket')} à votre nom. Le plus longtemps : ${nom} (${e.attribue}).`;
+  if (!r.categories) return `${pluriel(n, 'ticket')} ${aNom(r)}. Le plus longtemps : ${nom} (${e.attribue}).`;
   const actifs = r.epics.flatMap(x => x.tickets).filter(t => t.poids[0] > 0).length;
-  if (!actifs) return `${pluriel(n, 'ticket')} à votre nom, mais aucun en cours dans Jira.`;
+  if (!actifs) return `${pluriel(n, 'ticket')} ${aNom(r)}, mais aucun en cours dans Jira.`;
   const actuelle = r.lundi === lundiDe(new Date());
-  return `Vous ${actuelle ? 'êtes' : 'étiez'} surtout sur ${nom}, avec ${e.encours} en cours. ${n < 2 ? '' : actifs === n ? `Vos ${n} tickets ont tous été en cours.` : `Sur ${n} tickets à votre nom, ${actifs} ${actifs > 1 ? 'ont été' : 'a été'} en cours.`}`;
+  return `${r.autre ? `${r.autre} ${actuelle ? 'est' : 'était'}` : `Vous ${actuelle ? 'êtes' : 'étiez'}`} surtout sur ${nom}, avec ${e.encours} en cours. ${n < 2 ? '' : actifs === n ? `${r.autre ? 'Ses' : 'Vos'} ${n} tickets ont tous été en cours.` : `Sur ${n} tickets ${aNom(r)}, ${actifs} ${actifs > 1 ? 'ont été' : 'a été'} en cours.`}`;
 }
 function heures(x, r) {
   const d = el('div', null, {className: 'heures'});
@@ -335,7 +371,7 @@ function dessiner() {
   });
   tete.append(el('div', null, {className: 'lib'}), cases, el('div', null, {className: 'heures'}));
   frise.replaceChildren(tete);
-  if (!r.epics.length) frise.append(el('p', 'Aucun ticket à votre nom n’a été trouvé pour cette semaine dans ce projet.', {className: 'rien'}));
+  if (!r.epics.length) frise.append(el('p', `Aucun ticket ${aNom(r)} n’a été trouvé pour cette semaine dans ce projet.`, {className: 'rien'}));
   r.epics.forEach(e => {
     const groupe = el('div'), rang = el('div', null, {className: 'rang epic'}), lib = el('div', null, {className: 'lib'});
     groupe.style.setProperty('--ton', ton(e.nom));
@@ -348,15 +384,15 @@ function dessiner() {
     const l = el('p', null, {className: 'legende'});
     if (r.categories) {
       const a = el('span'), b = el('span');
-      a.append(el('i', null, {className: 'plein'}), 'En cours dans Jira'); b.append(el('i'), 'À votre nom, mais à faire, terminé ou en attente');
+      a.append(el('i', null, {className: 'plein'}), 'En cours dans Jira'); b.append(el('i'), (r.autre ? 'À son nom' : 'À votre nom') + ', mais à faire, terminé ou en attente');
       l.append(a, b);
     }
     l.append(el('span', `Journées de 9 h à 17 h, d’après Jira lu à ${r.lu}. Ce n’est pas un relevé d’heures travaillées.`));
     pied.push(l);
   }
-  if (r.sans_temps.length) pied.push(el('p', 'Non affichés, car à votre nom seulement hors des heures ouvrées ou pendant une absence : ' + r.sans_temps.map(x => x.split(' ')[0]).join(', ') + '.', {className: 'aide'}));
+  if (r.sans_temps.length) pied.push(el('p', `Non affichés, car ${aNom(r)} seulement hors des heures ouvrées ou pendant une absence : ` + r.sans_temps.map(x => x.split(' ')[0]).join(', ') + '.', {className: 'aide'}));
   if (!r.conges && !$('avec').hidden) {
-    const p = el('p', congesEnLecture ? 'Lecture du fichier de congés en cours : vos absences vont être ajoutées.' : 'Vos congés ne sont pas pris en compte. ' + (r.souci_conges || 'Le fichier de congés n’est pas chargé.'), {className: 'msg alerte'});
+    const p = el('p', congesEnLecture ? 'Lecture du fichier de congés en cours : les absences vont être ajoutées.' : (r.autre ? 'Ses' : 'Vos') + ' congés ne sont pas pris en compte. ' + (r.souci_conges || 'Le fichier de congés n’est pas chargé.'), {className: 'msg alerte'});
     if (!congesEnLecture) p.append(allerReglages('Régler les congés'));
     pied.push(p);
   }
@@ -387,13 +423,13 @@ function ligneTicket(x, r) {
   return d;
 }
 function texteSemaine(r) {
-  const lignes = [titreSemaine(r.lundi)];
+  const lignes = [(r.autre ? r.autre + ', ' : '') + titreSemaine(r.lundi).replace(/^S/, r.autre ? 's' : 'S')], nom = r.autre ? 'à son nom' : 'à mon nom';
   r.jours.filter(j => j.libelle).forEach(j => lignes.push(`${j.nom} : ${j.libelle}`));
   r.epics.forEach(e => {
     lignes.push('', (e.nom || 'Sans Epic') + (e.version ? ` (${e.version})` : ''));
     e.tickets.forEach(x => {
       const jours = [...new Set(x.blocs.filter(b => b.actif !== false).map(b => r.jours[b.jour].nom))].join(', ');
-      lignes.push(`- ${x.cle} ${x.titre} : ` + (r.categories ? (x.poids[0] ? `${x.encours} en cours (${jours})` : `à mon nom, pas en cours`) : `${x.attribue} à mon nom (${jours})`));
+      lignes.push(`- ${x.cle} ${x.titre} : ` + (r.categories ? (x.poids[0] ? `${x.encours} en cours (${jours})` : `${nom}, pas en cours`) : `${x.attribue} ${nom} (${jours})`));
     });
   });
   return lignes.join('\n');
@@ -406,7 +442,7 @@ $('s-copier').addEventListener('click', async ev => {
   const b = ev.target;
   try { await navigator.clipboard.writeText(texteSemaine(semaine)); b.textContent = 'Semaine copiée'; }
   catch { b.textContent = 'Copie refusée par le navigateur'; }
-  setTimeout(() => { b.textContent = 'Copier ma semaine'; }, 2000);
+  setTimeout(() => { b.textContent = personne ? 'Copier cette semaine' : 'Copier ma semaine'; }, 2000);
 });
 
 $('ouvrir-reglages').addEventListener('click', ev => pendant(ev.target, 'm-reglages', async () => {
@@ -611,6 +647,7 @@ let porteeVoulue = 'moi', demandeDroits = 0;
 function choisirPortee(admin, verifie = '') {
   const equipe = document.querySelector('[name=portee][value=equipe]');
   equipe.disabled = !admin;
+  choisirAdmin(!!admin);
   document.querySelector(`[name=portee][value=${admin ? porteeVoulue : 'moi'}]`).checked = true;
   $('aide-portee').textContent = admin ? `Votre profil : administrateur du projet (vérifié dans Jira le ${verifie}).`
     : admin === false ? `Votre profil : non-administrateur du projet (vérifié dans Jira le ${verifie}). « Toute l’équipe » est réservé aux administrateurs.`

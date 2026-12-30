@@ -400,6 +400,35 @@ class Bout_en_bout(unittest.TestCase):
             self.assertEqual([j["etat"] for j in r["jours"]], ["", "", "absent", "futur", "futur"])
             self.assertEqual(max(b["a"] for t in r["epics"][0]["tickets"] for b in t["blocs"] if b["jour"] == 1), 0.25)
 
+    def test_semaine_des_autres(self):
+        a = app.Application({"url": self.jira.url})
+        a.connexion({"url": self.jira.url, "jeton": demo.JETON})
+        a.classeur = Classeur(demo.classeur(demo.grille_demo(L), "Equipe 2026"), "g.xlsx")
+        q = {"projet": "DEMO", "lundi": "2026-12-07", "exclusions": "compte_auto", "legende": {"present": "1", "absent": "C a", "demi": "0,5"}}
+        with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 8)):
+            self.assertEqual([p["nom"] for p in a.equipe(q)["personnes"]], ["Bruno PETIT", "Chloé DURAND"])
+            moi = a.semaine(q)
+            self.assertEqual((moi["autre"], a.lus["tout"]), ("", False))
+            r = a.semaine({**q, "personne": "b"})
+            self.assertEqual((r["autre"], a.lus["tout"]), ("Bruno PETIT", True))
+            self.assertEqual({k: v for k, v in a.semaine(q).items() if k != "lu"}, {k: v for k, v in moi.items() if k != "lu"})
+            self.generer(DT(2026, 12, 14, 8))
+            for i, nom in (("b", "Bruno PETIT"), ("c", "Chloé DURAND")):
+                r = a.semaine({**q, "personne": i})
+                self.assertEqual({k[1]: v for k, v in self.lignes().items() if k[0] == nom},
+                                 {t["cle"]: t["attribue"] for e in r["epics"] for t in e["tickets"]})
+            with self.assertRaisesRegex(ValueError, "aucun ticket récent"):
+                a.semaine({**q, "personne": "inconnu"})
+            self.serveur.RequestHandlerClass.admin = False
+            self.addCleanup(setattr, self.serveur.RequestHandlerClass, "admin", True)
+            a.droits({"projet": "DEMO", "forcer": True})
+            for essai in (lambda: a.semaine({**q, "personne": "b"}), lambda: a.equipe(q)):
+                with self.assertRaisesRegex(ErreurJira, "réservée aux administrateurs"):
+                    essai()
+            # Même en se disant administrateur dans la demande, on n'obtient que sa propre semaine.
+            for ruse in ({"portee": "equipe"}, {"admin": True}, {"personne": "a"}):
+                self.assertEqual(a.semaine({**q, **ruse})["epics"], moi["epics"])
+
     def test_html_seul(self):
         self.generer(DT(2026, 12, 14, 8))
         self.assertEqual([f.name for f in self.d.dossier.iterdir()], [self.d.html.name])
