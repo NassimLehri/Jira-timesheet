@@ -25,7 +25,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "26"
+VERSION = "27"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -35,7 +35,7 @@ REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
         "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {}, "equipes": {}, "identifiants": {}, "structure": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
-        "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "colonne_nom": "", "ligne_nom": "", "legende": {},
+        "lecture_conges": "", "chemin_conges": "", "sans_conges": False, "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "colonne_nom": "", "ligne_nom": "", "legende": {},
         # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
         "compte": "", "droits": {},
         # Empreintes de réglages de reglages.ini, pour voir s'ils y ont été changés à la main sans les recopier ici.
@@ -450,8 +450,9 @@ class Application:
                 presences, souci = None, str(e)
             res = semaine.vue(client, projet, compte, lundi, ici, list(l["bruts"].values()), l["complet"], l["champs"], l["cats"], presences,
                               regles if autre else "", l["epics"])
-        if self.config["projet"] != projet:
-            self._retenir(projet=projet)
+        sans = bool(q.get("sans_conges", self.config["sans_conges"]))
+        if (self.config["projet"], self.config["sans_conges"]) != (projet, sans):
+            self._retenir(projet=projet, sans_conges=sans)
         # Une personne exclue du rapport reste consultable ici ; seule une date de départ en cours de semaine est appliquée.
         return {**res, "souci_conges": souci, "lu": f"{l['quand']:%H:%M}", "autre": compte["nom"] if autre else ""}
 

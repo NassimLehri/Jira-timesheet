@@ -32,6 +32,9 @@ L'écran se relit seul quand on y revient, après la génération d'un rapport, 
 
 ## Réglages et rapport du mois
 
+En haut des réglages, un bilan liste ce qui reste à compléter ou à vérifier ; chaque ligne mène au bon cadre. Tout est réglé quand l'onglet
+affiche ✓.
+
 L'onglet « Rapport du mois » n'est affiché qu'aux administrateurs du projet dans Jira.
 
 1. **Connexion** : adresse de Jira et jeton d'accès personnel (Jira, votre profil, « Jetons d'accès personnels »).

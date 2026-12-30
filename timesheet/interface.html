@@ -56,7 +56,12 @@ details.ticket>summary:hover{background:#f8fafb}details.ticket[open]>summary{bac
 .plus li span{display:inline-block;min-width:8.5em;color:var(--muted)}
 .legende{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 0;color:var(--muted);font-size:.88rem}
 .legende i{display:inline-block;width:22px;height:12px;border:1px solid var(--blue);border-radius:2px;margin-right:7px;vertical-align:-1px}.legende i.plein{background:var(--blue)}
-nav button{white-space:nowrap}#voir-semaine{margin-top:14px}.rien{padding:34px 20px;text-align:center}
+.pastille{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:10px;font-size:.8rem;font-weight:650;vertical-align:2px;background:#ffd27a;color:#4a2b00}
+.pastille.fait,nav .point.fait{background:#cfeadb;color:#11512f}.pastille.encours,nav .point.encours{background:#dde6ec;color:#33485a}
+#bilan{border-left:6px solid #e0a02f}#bilan.fait{border-left-color:#2c7a4f}#bilan.encours{border-left-color:var(--champ)}
+#bilan h2{margin:0}#bilan ul{list-style:none;padding:0;margin:8px 0 0}#bilan ul:empty{display:none}#bilan li{margin:6px 0}
+#bilan li button{border:0;padding:0;background:none;text-decoration:underline;text-align:left}
+nav button{white-space:nowrap}#voir-semaine{margin-top:12px}.rien{padding:34px 20px;text-align:center}
 @media(max-width:760px){nav{order:3;flex-basis:100%}nav button{padding:9px 11px 11px;font-size:.92rem}#version{padding-bottom:0}nav .point{width:10px;height:10px;padding:0;font-size:0}h1{padding-bottom:6px}.rang{grid-template-columns:minmax(0,1fr) 132px}.rang>.cases,.rang>.piste{grid-column:1/-1;grid-row:2}.jours>.heures{display:none}.jours>.lib{grid-column:1/-1;padding:8px 10px}.bloc{font-size:.68rem;padding:0 3px}.jour{padding:7px 5px;font-size:.7rem}.barre .fin{margin-left:0}.barre .titre{flex-basis:100%;order:-1;margin:0 0 4px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 main{padding:22px 20px 70px}
@@ -88,7 +93,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 </head>
 <body>
 <header><div><h1>Timesheet Jira</h1>
-<nav role="tablist" aria-label="Écrans"><button type="button" role="tab" id="t-semaine" aria-controls="vue-semaine">Ma semaine</button><button type="button" role="tab" id="t-rapport" aria-controls="vue-rapport" hidden>Rapport du mois</button><button type="button" role="tab" id="t-reglages" aria-controls="vue-reglages">Réglages<span class="point" id="point" hidden>à compléter</span></button></nav>
+<nav role="tablist" aria-label="Écrans"><button type="button" role="tab" id="t-semaine" aria-controls="vue-semaine">Ma semaine</button><button type="button" role="tab" id="t-rapport" aria-controls="vue-rapport" hidden>Rapport du mois</button><button type="button" role="tab" id="t-reglages" aria-controls="vue-reglages">Réglages<span class="point" id="point" hidden></span></button></nav>
 <span id="version"></span></div></header>
 <main>
 <p class="msg alerte" id="bandeau-demo" hidden>Démonstration : Jira et données fictifs. Les champs sont préremplis.</p>
@@ -136,7 +141,8 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 
 </div>
 <div id="vue-reglages" role="tabpanel" aria-labelledby="t-reglages" hidden>
-<form id="f-connexion"><section><h2>Connexion à Jira</h2>
+<section id="bilan" role="status"><h2 id="bilan-titre"></h2><ul id="bilan-liste"></ul><button type="button" class="principal" id="voir-semaine" hidden>Voir ma semaine</button></section>
+<form id="f-connexion"><section id="cadre-jira"><h2>Connexion à Jira <span class="pastille" id="etat-jira"></span></h2>
 <div class="resume" id="resume-jira" hidden><span></span><button type="button">Modifier</button></div>
 <div id="champs-jira">
 <div class="grille">
@@ -149,16 +155,15 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="actions"><button class="principal">Se connecter</button><button type="button" id="oublier" hidden>Oublier mes informations</button></div></div><div class="msg" id="m-connexion" role="status"></div>
 </section></form>
 
-<section><h2>Projet</h2>
+<section id="cadre-projet"><h2>Projet <span class="pastille" id="etat-projet"></span></h2>
 <label class="champ">Clé du projet<input id="projet" list="projets" autocapitalize="characters" autocomplete="off"><datalist id="projets"></datalist></label>
-<button type="button" class="principal" id="voir-semaine" hidden>Voir ma semaine</button>
 <div class="sous" id="zone-droits" hidden><p class="aide" id="aide-portee"></p><div class="actions" style="margin-top:8px"><button type="button" id="reverifier">Revérifier mon profil</button></div>
 <div class="msg" id="m-profil" role="status"></div></div>
-<details id="zone-dossier" hidden><summary>Dossier des rapports</summary><label class="champ" style="margin-top:10px">Dossier « Rapports »<input id="racine"></label>
+<details id="zone-racine" hidden><summary>Dossier des rapports</summary><label class="champ" style="margin-top:10px">Dossier « Rapports »<input id="racine"></label>
 <p class="aide">Pour compléter des rapports existants, indiquez le dossier qui contient déjà <code>Timesheet/PROJET/AAAA-MM/</code>.</p></details>
 </section>
 
-<section><h2>Congés</h2>
+<section id="cadre-conges"><h2>Congés <span class="pastille" id="etat-conges"></span></h2>
 <div class="resume" id="resume-conges" hidden><span></span><button type="button">Modifier</button></div>
 <div id="champs-conges">
 <label class="choix"><input type="radio" name="conges" value="oui" checked> J’ai le fichier de congés</label>
@@ -233,12 +238,15 @@ async function api(action, corps, entetes = {}) {
 }
 async function pendant(bouton, zone, action) {
   if (bouton) bouton.disabled = true;
+  enCours[zone] = (enCours[zone] || 0) + 1; majPoint();
   try { await action(); } catch (e) {
     message(zone, e.message, 'erreur');
+    if (zone === 'm-conges') grille = null;
     if (zone === 'm-connexion') { deplier('jira'); connecte = false; chargerSemaine(); }
     if (zone === 'm-conges') { deplier('conges'); congesEnLecture = false; if (semaine) dessiner(); }
   }
   if (bouton) bouton.disabled = false;
+  enCours[zone]--; majPoint();
 }
 
 // Une étape déjà réglée est résumée en une ligne ; elle se rouvre sur « Modifier », ou seule en cas de problème.
@@ -268,8 +276,62 @@ VUES.forEach((v, i) => {
     if (pas) { let w = VUES[(i + pas) % 3]; if ($('t-' + w).hidden) w = VUES[(i + 2 * pas) % 3]; montrer(w); $('t-' + w).focus(); }
   });
 });
+['input', 'change'].forEach(x => $('vue-reglages').addEventListener(x, () => majPoint()));
 $('voir-semaine').addEventListener('click', () => montrer('semaine'));
-function majPoint() { $('point').hidden = !$('resume-jira').hidden && !$('resume-conges').hidden && !!$('projet').value; }
+
+// --- Ce qui est réglé et ce qui manque, d'après l'état réel et non l'affichage des cadres.
+let grille = null;  // dernier contrôle réussi du fichier de congés : points à vérifier
+const enCours = {}, erreurDe = id => $(id).classList.contains('erreur') || $(id).classList.contains('alerte');
+function etatJira() {
+  if (enCours['m-connexion']) return ['encours', 'connexion en cours…'];
+  if (connecte) return ['fait'];
+  if (/Nouvel essai/.test($('m-connexion').textContent)) return ['encours', 'Jira ne répond pas, nouvel essai dans quelques secondes'];
+  if (!$('url').value.trim()) return ['manque', 'saisissez l’adresse de Jira'];
+  if (!$('jeton').value && !$('jeton').placeholder) return ['manque', 'saisissez votre jeton d’accès personnel'];
+  return ['manque', erreurDe('m-connexion') ? 'la connexion a échoué, lisez le message du cadre' : 'cliquez sur « Se connecter »'];
+}
+function etatProjet() {
+  const p = $('projet').value.trim();
+  if (!p) return ['manque', 'saisissez la clé du projet'];
+  return /^[a-z][a-z0-9_]+$/i.test(p) ? ['fait'] : ['manque', 'la clé du projet n’est pas valide'];
+}
+function etatConges() {
+  if ($('avec').hidden) return ['fait', '', 'Aucune absence ne sera déduite : vous avez indiqué ne pas avoir le fichier.'];
+  if (enCours['m-conges'] || congesEnLecture) return ['encours', 'lecture du fichier en cours…'];
+  if ($('zone-grille').hidden) {
+    if (!$('resume-conges').hidden && etatJira()[0] === 'encours') return ['encours', 'le fichier sera lu après la connexion à Jira'];
+    if (erreurDe('m-conges')) return ['manque', 'le fichier n’a pas pu être lu, lisez le message du cadre'];
+    return ['manque', $('lien').value.trim() || $('chemin').value.trim() ? 'lancez la lecture du fichier' : 'collez le lien SharePoint, choisissez un fichier, ou cochez « Le fichier n’est pas disponible »'];
+  }
+  if (!$('onglets').querySelector(':checked')) return ['manque', 'cochez l’onglet à lire'];
+  if (!grille) return ['manque', erreurDe('m-conges') ? 'la grille n’a pas pu être lue, lisez le message du cadre' : 'cliquez sur « Vérifier la grille »'];
+  return ['fait', '', ...grille];
+}
+function majPoint() {
+  const cadres = [['jira', 'Connexion à Jira', etatJira()], ['projet', 'Projet', etatProjet()], ['conges', 'Congés', etatConges()]];
+  cadres.forEach(([id, , [etat, , ...points]]) => {
+    $('etat-' + id).className = 'pastille ' + etat;
+    $('etat-' + id).textContent = {fait: points.length ? '✓ Fait, à vérifier' : '✓ Fait', encours: 'En cours…', manque: 'À compléter'}[etat];
+  });
+  const manques = cadres.filter(c => c[2][0] === 'manque'), attentes = cadres.filter(c => c[2][0] === 'encours');
+  const etat = manques.length ? 'manque' : attentes.length ? 'encours' : 'fait';
+  $('point').hidden = false; $('point').className = 'point ' + etat;
+  $('point').textContent = {manque: manques.length + ' à compléter', encours: 'en cours…', fait: '✓'}[etat];
+  $('point').title = etat === 'fait' ? 'Tout est réglé' : '';
+  $('bilan').className = etat;
+  $('bilan-titre').textContent = {manque: manques.length > 1 ? `Il reste ${manques.length} choses à compléter` : 'Il reste une chose à compléter', encours: 'Vérification en cours…', fait: '✓ Tout est réglé'}[etat];
+  $('bilan-liste').replaceChildren(...cadres.flatMap(([id, nom, [e, detail, ...points]]) => (e === 'fait' ? points.map(x => `À vérifier, ${nom} : ${x}`) : [`${nom} : ${detail}`]).map(texte => {
+    const li = el('li'), b = el('button', texte, {type: 'button'});
+    b.addEventListener('mousedown', ev => ev.preventDefault());  // le champ quitté ne redessine pas la liste avant le clic
+    b.addEventListener('click', () => {
+      if (id !== 'projet' && e !== 'encours' && !$('resume-' + id).hidden) $('resume-' + id).lastChild.click();
+      $('cadre-' + id).scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+      [...$('cadre-' + id).querySelectorAll('input:not([type=radio]),button')].find(x => x.offsetParent && !x.disabled)?.focus({preventScroll: true});
+    });
+    li.append(b);
+    return li;
+  })));
+}
 
 // --- Ma semaine
 let semaine = null, lundi = '', demandeSemaine = 0, connecte = false, congesEnLecture = false;
@@ -305,7 +367,7 @@ function remplirEquipe(gens) {
   $('s-qui').value = personne;
 }
 function choisirAdmin(oui) {
-  admin = oui; $('s-zone-qui').hidden = $('t-rapport').hidden = $('zone-dossier').hidden = !admin;
+  admin = oui; $('s-zone-qui').hidden = $('t-rapport').hidden = $('zone-racine').hidden = !admin;
   if (!admin && !$('vue-rapport').hidden) montrer('semaine');
   $('t-semaine').textContent = admin ? 'Semaines' : 'Ma semaine';
   if (admin) {
@@ -596,7 +658,7 @@ async function ouvrirJira() {
     $('moi').textContent = ' (' + r.nom + ')';
     message('m-connexion', 'Connexion établie : ' + r.nom + '.' + (r.alerte ? ' ' + r.alerte : r.memorise ? ' Elle sera automatique au prochain lancement.' : ''), r.alerte ? 'alerte' : '');
     if (r.memorise && !r.alerte) replier('jira', $('url').value);
-    connecte = true;
+    connecte = true; majPoint();
     chargerSemaine();
     await verifierDroits();
 }
@@ -608,6 +670,8 @@ $('oublier').addEventListener('click', ev => {
 document.querySelectorAll('[name=conges]').forEach(r => r.addEventListener('change', () => {
   const sans = document.querySelector('[name=conges]:checked').value === 'non';
   $('avec').hidden = sans; $('sans').hidden = !sans; message('m-conges', '');
+  if (!sans && grille) $('verifier-grille').click();
+  majPoint(); chargerSemaine();
 }));
 let ongletsMemorises = [];
 function afficherOnglets(r) {
@@ -622,7 +686,7 @@ function afficherOnglets(r) {
     l.append(c, ' ' + o);
     return l;
   }));
-  $('zone-grille').hidden = false;
+  $('zone-grille').hidden = false; grille = null;
   $('aide-onglets').textContent = '';
   message('m-conges', r.nom + ' est lu' + (r.origine ? ' (' + r.origine + ')' : '') + '. Sélectionnez les onglets qui couvrent la période.');
   return choisirOnglets();
@@ -735,6 +799,10 @@ $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conge
   $('nom-onglet').value = r.nom_onglet;
   const horsLegende = r.codes.filter(c => !c.sens), inconnus = horsLegende.length > 0;
   message('m-conges', '', inconnus ? 'alerte' : '');
+  const perdus = (r.personnes || []).filter(p => !p.trouve).map(p => p.nom);
+  grille = [...(perdus.length ? [`ligne introuvable pour ${perdus.join(', ')}, absences non déduites.`] : []),
+    ...(inconnus ? [`codes inconnus, non déduits : ${horsLegende.map(c => c.code).join(', ')}.`] : []),
+    ...(r.ignores.length ? [`onglet sans grille de dates : ${r.ignores.join(', ')}.`] : [])];
   // Étape repliée : elle le reste si tout est en ordre.
   if (!$('resume-conges').hidden) {
     const tous = !r.personnes || r.personnes.every(p => p.trouve);
@@ -855,11 +923,12 @@ api('initial').then(async c => {
   }
   if (c.reglages) { $('zone-reglages').hidden = false; $('chemin-reglages').textContent = c.reglages; }
   if (c.alerte_reglages) message('m-reglages', c.alerte_reglages, 'alerte');
+  if (c.sans_conges) { document.querySelector('[name=conges][value=non]').checked = true; $('avec').hidden = true; $('sans').hidden = false; }
   if (c.url && c.jeton_memorise) replier('jira', c.url);
   // Tout est réglé : on ouvre directement la semaine.
   montrer(c.url && c.jeton_memorise && c.projet ? 'semaine' : 'reglages');
   majPoint();
-  if (c.lecture_conges) replier('conges', c.lecture_conges === 'classeur_chemin' ? c.chemin_conges : 'Classeur SharePoint enregistré');
+  if (c.lecture_conges && !c.sans_conges) replier('conges', c.lecture_conges === 'classeur_chemin' ? c.chemin_conges : 'Classeur SharePoint enregistré');
   // Jira d'abord : ses noms servent à contrôler la grille.
   await verifierDroits();  // profil conservé, affiché avant même la connexion
   if (c.jeton_memorise) await connecter(null, 20);
