@@ -439,6 +439,27 @@ class Bout_en_bout(unittest.TestCase):
             for ruse in ({"portee": "equipe"}, {"admin": True}, {"personne": "a"}):
                 self.assertEqual(a.semaine({**q, **ruse})["epics"], moi["epics"])
 
+    def test_ticket_en_cours_non_modifie(self):
+        """En cours depuis deux mois sans modification : visible chaque semaine, mais pas dans le rapport."""
+        cree = DT(2026, 10, 1, 9)
+        self.serveur.RequestHandlerClass.tickets = [
+            demo.ticket("DEMO-20", "En cours", cree, [(DT(2026, 10, 5, 9), "status", "In Progress")], qui="a"),
+            demo.ticket("DEMO-21", "Jamais commencé", cree, qui="a"),
+            demo.ticket("DEMO-22", "Fait en octobre", cree, [(DT(2026, 10, 6, 9), "status", "In Progress"), (DT(2026, 10, 9, 9), "status", "Done"),
+                                                             (DT(2026, 10, 9, 9), "resolution", "Fixed")], qui="a")]
+        a = app.Application({"url": self.jira.url})
+        a.connexion({"url": self.jira.url, "jeton": demo.JETON})
+
+        def lire(lundi):
+            r = a.semaine({"projet": "DEMO", "lundi": lundi, "mois": "12", "annee": "2026"})
+            return {t["cle"]: (t["encours"], bool(t["alertes"])) for e in r["epics"] for t in e["tickets"]}
+        with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 8)):
+            self.assertEqual(lire("2026-12-07"), {"DEMO-20": ("40 h", True)})
+            self.assertEqual(lire("2026-11-16"), {"DEMO-20": ("40 h", True)})
+            self.assertEqual(lire("2026-10-05"), {"DEMO-20": ("40 h", False), "DEMO-21": ("0 h", False), "DEMO-22": ("24 h", False)})
+        self.generer(DT(2026, 12, 14, 8), compte=self.jira.moi())
+        self.assertEqual(self.lignes(), {})
+
     def test_lecture_complementaire(self):
         """Semaine plus ancienne et relecture : seul ce qui manque est demandé, pour un résultat identique."""
         a, b = app.Application({"url": self.jira.url}), app.Application({"url": self.jira.url})

@@ -88,7 +88,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 </head>
 <body>
 <header><div><h1>Timesheet Jira</h1>
-<nav role="tablist" aria-label="Écrans"><button type="button" role="tab" id="t-semaine" aria-controls="vue-semaine">Ma semaine</button><button type="button" role="tab" id="t-rapport" aria-controls="vue-rapport">Rapport du mois</button><button type="button" role="tab" id="t-reglages" aria-controls="vue-reglages">Réglages<span class="point" id="point" hidden>à compléter</span></button></nav>
+<nav role="tablist" aria-label="Écrans"><button type="button" role="tab" id="t-semaine" aria-controls="vue-semaine">Ma semaine</button><button type="button" role="tab" id="t-rapport" aria-controls="vue-rapport" hidden>Rapport du mois</button><button type="button" role="tab" id="t-reglages" aria-controls="vue-reglages">Réglages<span class="point" id="point" hidden>à compléter</span></button></nav>
 <span id="version"></span></div></header>
 <main>
 <p class="msg alerte" id="bandeau-demo" hidden>Démonstration : Jira et données fictifs. Les champs sont préremplis.</p>
@@ -111,9 +111,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 </div>
 <fieldset style="border:0;padding:0;margin:14px 0 0"><legend style="font-weight:650">Tickets à inclure</legend>
 <label class="choix"><input type="radio" name="portee" value="moi" checked> <span>Mes tickets uniquement<span id="moi"></span></span></label>
-<label class="choix"><input type="radio" name="portee" value="equipe" disabled> Toute l’équipe</label>
-<p class="aide" id="aide-portee">Réservé aux administrateurs du projet dans Jira.</p>
-<div class="actions" id="zone-droits" style="margin-top:8px" hidden><button type="button" id="reverifier">Revérifier mon profil</button></div></fieldset>
+<label class="choix"><input type="radio" name="portee" value="equipe" disabled> Toute l’équipe</label></fieldset>
 </section>
 
 <section id="zone-exclusions" hidden><h2>Personnes du rapport</h2>
@@ -154,7 +152,9 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <section><h2>Projet</h2>
 <label class="champ">Clé du projet<input id="projet" list="projets" autocapitalize="characters" autocomplete="off"><datalist id="projets"></datalist></label>
 <button type="button" class="principal" id="voir-semaine" hidden>Voir ma semaine</button>
-<details><summary>Dossier des rapports</summary><label class="champ" style="margin-top:10px">Dossier « Rapports »<input id="racine"></label>
+<div class="sous" id="zone-droits" hidden><p class="aide" id="aide-portee"></p><div class="actions" style="margin-top:8px"><button type="button" id="reverifier">Revérifier mon profil</button></div>
+<div class="msg" id="m-profil" role="status"></div></div>
+<details id="zone-dossier" hidden><summary>Dossier des rapports</summary><label class="champ" style="margin-top:10px">Dossier « Rapports »<input id="racine"></label>
 <p class="aide">Pour compléter des rapports existants, indiquez le dossier qui contient déjà <code>Timesheet/PROJET/AAAA-MM/</code>.</p></details>
 </section>
 
@@ -265,7 +265,7 @@ VUES.forEach((v, i) => {
   $('t-' + v).addEventListener('click', () => montrer(v));
   $('t-' + v).addEventListener('keydown', ev => {
     const pas = {ArrowRight: 1, ArrowLeft: 2}[ev.key];
-    if (pas) { const w = VUES[(i + pas) % 3]; montrer(w); $('t-' + w).focus(); }
+    if (pas) { let w = VUES[(i + pas) % 3]; if ($('t-' + w).hidden) w = VUES[(i + 2 * pas) % 3]; montrer(w); $('t-' + w).focus(); }
   });
 });
 $('voir-semaine').addEventListener('click', () => montrer('semaine'));
@@ -305,7 +305,9 @@ function remplirEquipe(gens) {
   $('s-qui').value = personne;
 }
 function choisirAdmin(oui) {
-  admin = oui; $('s-zone-qui').hidden = !admin; $('t-semaine').textContent = admin ? 'Semaines' : 'Ma semaine';
+  admin = oui; $('s-zone-qui').hidden = $('t-rapport').hidden = $('zone-dossier').hidden = !admin;
+  if (!admin && !$('vue-rapport').hidden) montrer('semaine');
+  $('t-semaine').textContent = admin ? 'Semaines' : 'Ma semaine';
   if (admin) {
     if (!$('s-qui').options.length) remplirEquipe([]);  // « Moi » reste proposé même si les noms ne sont pas lus
     return chargerEquipe();
@@ -763,8 +765,8 @@ function choisirPortee(admin, verifie = '') {
   choisirAdmin(!!admin);
   document.querySelector(`[name=portee][value=${admin ? porteeVoulue : 'moi'}]`).checked = true;
   $('aide-portee').textContent = admin ? `Votre profil : administrateur du projet (vérifié dans Jira le ${verifie}).`
-    : admin === false ? `Votre profil : non-administrateur du projet (vérifié dans Jira le ${verifie}). « Toute l’équipe » est réservé aux administrateurs.`
-    : 'Réservé aux administrateurs du projet dans Jira.';
+    : admin === false ? `Votre profil : non-administrateur du projet (vérifié dans Jira le ${verifie}). Vous voyez vos propres semaines ; le rapport du mois et les semaines des autres sont réservés aux administrateurs.`
+    : 'Votre profil sur ce projet n’est pas encore connu.';
   afficherPortee();
 }
 async function verifierDroits(forcer = false) {
@@ -778,7 +780,7 @@ async function verifierDroits(forcer = false) {
 }
 $('projet').addEventListener('input', () => { demandeDroits++; choisirPortee(null); });
 $('projet').addEventListener('change', () => { verifierDroits(); majPoint(); semaine = null; chargerSemaine(); });
-$('reverifier').addEventListener('click', ev => pendant(ev.target, 'm-generer', () => verifierDroits(true)));
+$('reverifier').addEventListener('click', ev => pendant(ev.target, 'm-profil', () => verifierDroits(true)));
 document.querySelectorAll('[name=portee]').forEach(x => x.addEventListener('change', () => {
   porteeVoulue = portee();
   afficherPortee();

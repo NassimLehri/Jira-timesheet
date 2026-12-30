@@ -25,16 +25,19 @@ Les flèches changent de semaine. « Copier ma semaine » copie un résumé en t
 Un administrateur du projet dans Jira y choisit aussi une autre personne de l'équipe ; les autres ne voient que leur
 semaine. La liste contient les personnes ayant des tickets récents dans le projet et celles déjà vues,
 mémorisées sur le poste de l'administrateur : elle reste disponible si Jira ne répond pas.
+Un ticket en cours y figure même s'il n'a pas été modifié depuis plus de 14 jours, contrairement au rapport ; son détail le signale.
 Rien n'est écrit : cet écran ne crée ni ne modifie aucun rapport. Il décrit l'état des tickets dans Jira, pas les heures travaillées.
 L'écran se relit seul quand on y revient, après la génération d'un rapport, puis toutes les cinq minutes tant qu'il est visible ;
 « Relire Jira » relit tout, tout de suite. Les relectures automatiques et les semaines plus anciennes ne demandent à Jira que ce qui manque. Si Jira ne répond pas, la dernière lecture reste affichée avec un avertissement.
 
 ## Réglages et rapport du mois
 
+L'onglet « Rapport du mois » n'est affiché qu'aux administrateurs du projet dans Jira.
+
 1. **Connexion** : adresse de Jira et jeton d'accès personnel (Jira, votre profil, « Jetons d'accès personnels »).
 2. **Projet**, puis onglet « Rapport du mois » pour la période : pour compléter des rapports existants, indiquez le dossier `Rapports` qui les contient déjà.
-   Par défaut, seuls les tickets du compte Jira connecté sont inclus ; « Toute l'équipe » les inclut tous et
-   n'est proposé qu'aux comptes ayant la permission « Administrer les projets » sur ce projet dans Jira.
+   Par défaut, seuls les tickets du compte Jira connecté sont inclus ; « Toute l'équipe » les inclut tous.
+   L'administrateur est le compte ayant la permission « Administrer les projets » sur ce projet dans Jira.
    Votre profil (administrateur ou non) est affiché et conservé pour chaque projet, avec la date de vérification. Le choix est mémorisé.
    Chaque portée a ses propres fichiers : un rapport personnel, dont le nom finit par celui de la personne, ne remplace jamais
    celui de l'équipe.

@@ -132,11 +132,14 @@ def est_epic(brut):
     return normaliser(brut["fields"]["issuetype"]["name"]) in TYPES_EPIC
 
 
-def selectionner(tickets, reference):
-    """Tickets retenus et tickets dont la mise à jour historique est incertaine."""
+def selectionner(tickets, reference, garder=None):
+    """Tickets retenus et tickets dont la mise à jour historique est incertaine.
+
+    garder : pour un ticket trop ancien, dit s'il faut le retenir quand même (jamais par défaut).
+    """
     seuil, retenus, incertains = reference - FENETRE, [], set()
     for t in tickets:
-        if t.cree >= reference or t.maj < seuil:
+        if t.cree >= reference or t.maj < seuil and not (garder and garder(t)):
             continue
         statut = next((s for s in t.statuts if s.debut <= reference < s.fin), None)
         if statut and normaliser(statut.nom) in STATUTS_EXCLUS and statut.debut < seuil:
@@ -171,13 +174,13 @@ class Exclusions:
                          for n, d in self.regles.values())
 
 
-def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulement=None):
+def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulement=None, garder=None):
     """Renvoie (lignes, notes) pour la semaine, bornée à l'instant d'arrêt.
 
-    seulement : identifiants du seul compte à retenir, ou None pour toute l'équipe.
+    seulement : identifiants du seul compte à retenir, ou None pour toute l'équipe. garder : voir selectionner.
     """
     d, f = debut(lundi), min(arret, debut(lundi + timedelta(7)))
-    retenus, incertains = selectionner(tickets, f)
+    retenus, incertains = selectionner(tickets, f, garder)
     lignes, noms = {}, {}
     for t in retenus:
         ouvert = _croiser(t.ouvert(), d, f)

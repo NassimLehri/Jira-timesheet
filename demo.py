@@ -130,7 +130,9 @@ class FauxJira(BaseHTTPRequestHandler):
             if depuis or recent:
                 bornes = [(datetime.strptime(depuis[1], "%Y-%m-%d %H:%M"), datetime.strptime(avant[1], "%Y-%m-%d %H:%M") if avant else datetime.max)] if depuis else []
                 bornes += [(maintenant() - timedelta(minutes=int(recent[1])), datetime.max)] if recent else []
-                sel = [t for t in sel if any(a <= datetime.fromisoformat(t["fields"]["updated"][:19]) < b for a, b in bornes)]
+                en_cours = "statusCategory" in jql
+                sel = [t for t in sel if any(a <= datetime.fromisoformat(t["fields"]["updated"][:19]) < b for a, b in bornes)
+                       or en_cours and t["fields"]["assignee"] and t["fields"]["status"]["name"] in ("In Progress", "In Review")]
             m = re.search(r"key in \(([^)]*)\)", jql)
             if m:
                 cles = re.findall(r'"([^"]+)"', m[1])
