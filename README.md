@@ -86,7 +86,7 @@ Avant d'écrire, l'application compare les deux formats et vérifie que les arch
 - Le contrôle du droit d'administrateur est fait par l'application, sur le poste de la personne. Il ne remplace pas les droits
   Jira : quelqu'un qui peut consulter les tickets de l'équipe dans Jira le peut toujours, sans passer par l'application.
 - Jira Data Center ou Server (API v2) uniquement, pas Jira Cloud.
-- La colonne des noms se règle (`colonne_nom = C`, par exemple). Laissée vide, elle est détectée.
+- La colonne et la première ligne des noms se règlent (`colonne_nom = C`, `ligne_nom = 8`, par exemple). Vides, elles sont détectées.
 - La grille doit contenir les jours en ligne ou en colonne, avec les noms en regard : dates complètes, ou numéros de jour sous les
   mois. Si elle n'est pas reconnue, l'application affiche le début de l'onglet, textes masqués.
 - Un Epic situé dans un autre projet n'est pas lu ; seule sa clé est affichée.

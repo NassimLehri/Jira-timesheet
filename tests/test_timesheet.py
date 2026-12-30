@@ -122,6 +122,14 @@ class Conges(unittest.TestCase):
         self.assertEqual(p.apercu()["lignes"], ["Bruno Petit", "Zoé Roy"])
         self.assertEqual(p.etats("Zoé ROY", self.jours), ({L: "absent"}, []))
         self.assertEqual(lire("C", correspondances={"Z. R.": "Equipe A PIL Zoé Roy"}).etats("Z. R.", self.jours)[0], {})
+        # Lignes au-dessus de la première personne : ignorées, mais leurs dates servent.
+        lignes[1:1] = [["", "", "Titre de démonstration", "", *[1] * 5]]
+        self.assertEqual(lire("C").apercu()["lignes"], ["Bruno Petit", "Titre de démonstration", "Zoé Roy"])
+        self.assertEqual(lire("C", ligne="3").apercu()["lignes"], ["Bruno Petit", "Zoé Roy"])
+        self.assertEqual(lire("C", ligne="4").apercu()["lignes"], ["Bruno Petit"])
+        for mauvaise in ("80", "x"):
+            with self.assertRaisesRegex(ErreurConges, "ligne"):
+                lire("C", ligne=mauvaise)
         for mauvaise in ("Z", "3"):
             with self.assertRaisesRegex(ErreurConges, "[Cc]olonne"):
                 lire(mauvaise)

@@ -257,8 +257,9 @@ class Classeur:
                 meilleure = plage
         return meilleure
 
-    def _blocs(self, cellules, annee=None, colonne=None):
-        """{textes de la ligne: {jour: [codes]}} en supposant les dates en ligne. colonne : celle des noms, si elle est connue."""
+    def _blocs(self, cellules, annee=None, colonne=None, debut=0):
+        """{textes de la ligne: {jour: [codes]}} en supposant les dates en ligne. colonne : celle des noms, si elle est
+        connue ; debut : première ligne de personnes, les en-têtes étant lus au-dessus."""
         lignes = {}
         for (l, c), v in cellules.items():
             lignes.setdefault(l, {})[c] = v
@@ -272,7 +273,7 @@ class Classeur:
             if neuf:
                 entete, mois = neuf, {}
                 continue
-            if not entete:
+            if not entete or l < debut:
                 continue
             premiere = min(entete)
             textes = tuple(dict.fromkeys(str(v).strip() for c, v in sorted(lignes[l].items())
@@ -307,18 +308,23 @@ class Classeur:
             res.append(f"- ligne {l + 1}, {len(cs)} cellules : {', '.join(debut)}{'…' if len(cs) > 9 else ''}")
         return "\n".join(res) or "- aucune ligne d'au moins cinq cellules remplies"
 
-    def grille(self, onglets, colonne=""):
-        """Fusionne les onglets : {textes de la ligne: {jour: [codes]}}. colonne : lettre de la colonne des noms."""
+    def grille(self, onglets, colonne="", ligne=""):
+        """Fusionne les onglets : {textes de la ligne: {jour: [codes]}}. colonne : lettre de la colonne des noms ;
+        ligne : numéro de la première ligne de noms."""
+        if ligne and not re.fullmatch(r"[1-9]\d{0,5}", ligne):
+            raise ErreurConges(f"Première ligne des noms : un numéro est attendu, par exemple 8, au lieu de « {ligne} ».")
+        debut = int(ligne) - 1 if ligne else 0
         if colonne and not re.fullmatch(r"[A-Z]{1,3}", colonne):
             raise ErreurConges(f"Colonne des noms : une lettre est attendue, par exemple C, au lieu de « {colonne} ».")
         total, lus, self.ignores, self.details = {}, {}, [], []
         for o in onglets:
             cel = self.cellules(o)
             an = annee_onglet(o)
-            droit = self._blocs(cel, an, _colonne(colonne) if colonne else None)
-            if colonne and not droit and self._blocs(cel, an):
-                raise ErreurConges(f"Onglet « {o} » : aucun nom dans la colonne {colonne}. Corrigez la colonne des noms.")
-            tourne = {} if droit and colonne else self._blocs({(c, l): v for (l, c), v in cel.items()}, an)
+            droit = self._blocs(cel, an, _colonne(colonne) if colonne else None, debut)
+            if (colonne or ligne) and not droit and self._blocs(cel, an):
+                ou = " ".join([f"dans la colonne {colonne}"] * bool(colonne) + [f"à partir de la ligne {ligne}"] * bool(ligne))
+                raise ErreurConges(f"Onglet « {o} » : aucun nom {ou}. Corrigez la colonne ou la première ligne des noms.")
+            tourne = {} if droit and (colonne or ligne) else self._blocs({(c, l): v for (l, c), v in cel.items()}, an)
 
             def poids(b):
                 return sum(bool(v) for jours in b.values() for v in jours.values())
@@ -346,9 +352,9 @@ class Classeur:
 class Presences:
     """Interprète la grille pour les personnes vues dans Jira."""
 
-    def __init__(self, classeur, onglets, legende=None, correspondances=None, colonne=""):
+    def __init__(self, classeur, onglets, legende=None, correspondances=None, colonne="", ligne=""):
         self.classeur, self.onglets = classeur, onglets
-        self.grille = classeur.grille(onglets, colonne.strip().upper())
+        self.grille = classeur.grille(onglets, colonne.strip().upper(), ligne.strip())
         self.ignores, self.details = classeur.ignores, classeur.details
         self.codes = {}
         for etat, codes in (legende or LEGENDE).items():

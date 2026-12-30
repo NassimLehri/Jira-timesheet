@@ -95,6 +95,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div id="onglets" class="sous" style="margin-top:10px;padding-top:8px"></div><p class="aide" id="aide-onglets"></p></fieldset>
 <div class="grille" style="margin-top:14px">
 <label class="champ">Colonne des noms<input id="colonne-nom" placeholder="Automatique" maxlength="3" autocapitalize="characters" autocomplete="off"></label>
+<label class="champ">Première ligne des noms<input id="ligne-nom" placeholder="Automatique" inputmode="numeric" autocomplete="off"></label>
 <label class="champ">Codes « présent »<input id="l-present" value="1"></label>
 <label class="champ">Codes « absent »<input id="l-absent" value="C a"></label>
 <label class="champ">Codes « demi-journée »<input id="l-demi" value="0,5"></label>
@@ -256,7 +257,7 @@ document.querySelectorAll('[name=regle], #nom-onglet').forEach(e => e.addEventLi
   await enregistrerRegle();
   await choisirOnglets();
 })));
-['colonne-nom', 'l-present', 'l-absent', 'l-demi'].forEach(id => $(id).addEventListener('change', () => {
+['colonne-nom', 'ligne-nom', 'l-present', 'l-absent', 'l-demi'].forEach(id => $(id).addEventListener('change', () => {
   if ($('onglets').querySelector(':checked')) $('verifier-grille').click();
 }));
 // Onglets de la période : année du rapport, plus la précédente en janvier et la suivante en décembre.
@@ -306,7 +307,7 @@ const correspondances = new Map();  // nom Jira -> ligne de la grille
 function conges() {
   return {
     onglets: [...$('onglets').querySelectorAll(':checked')].map(c => c.value),
-    colonne: $('colonne-nom').value,
+    colonne: $('colonne-nom').value, ligne: $('ligne-nom').value,
     legende: {present: $('l-present').value, absent: $('l-absent').value, demi: $('l-demi').value},
     correspondances: Object.fromEntries(correspondances),
     sans_conges: document.querySelector('[name=conges]:checked').value === 'non', motif_sans_conges: $('motif-sans').value,
@@ -452,7 +453,7 @@ api('initial').then(async c => {
   $('version').textContent = 'Version ' + c.version + '.';
   $('url').value = c.url; $('racine').value = c.racine;
   $('utilisateur').value = c.utilisateur; $('projet').value = c.projet; $('mois').value = new Date().getMonth() + 1; $('annee').value = new Date().getFullYear();
-  $('nom-onglet').value = c.prefixe_onglets; $('colonne-nom').value = c.colonne_nom; choisirRegle(c.onglets_fixes.length ? 'fixe' : 'periode');
+  $('nom-onglet').value = c.prefixe_onglets; $('colonne-nom').value = c.colonne_nom; $('ligne-nom').value = c.ligne_nom; choisirRegle(c.onglets_fixes.length ? 'fixe' : 'periode');
   $('exclusions').value = c.exclusions; $('dossier').value = c.dossier_conges;
   porteeVoulue = c.portee === 'equipe' ? 'equipe' : 'moi';
   Object.entries(c.correspondances).forEach(([k, v]) => correspondances.set(k, v));

@@ -17,6 +17,7 @@ CHAMPS = (
     ("conges", "onglet", "prefixe_onglets", "Nom de l'onglet sans l'année : « Equipe » pour « Equipe 2026 »"),
     ("conges", "onglets_fixes", "onglets_fixes", "Ou onglets à toujours lire, séparés par des points-virgules : ils remplacent le choix selon la période"),
     ("conges", "colonne_nom", "colonne_nom", "Lettre de la colonne qui contient prénom et nom (vide : détection automatique)"),
+    ("conges", "ligne_nom", "ligne_nom", "Numéro de la première ligne de noms (vide : détection automatique)"),
     ("conges", "codes_present", "present", "Codes de la grille, séparés par des espaces : présent, absent, demi-journée"),
     ("conges", "codes_absent", "absent", ""),
     ("conges", "codes_demi", "demi", ""),
