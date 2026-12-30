@@ -406,7 +406,8 @@ class Bout_en_bout(unittest.TestCase):
         a.classeur = Classeur(demo.classeur(demo.grille_demo(L), "Equipe 2026"), "g.xlsx")
         q = {"projet": "DEMO", "lundi": "2026-12-07", "exclusions": "compte_auto", "legende": {"present": "1", "absent": "C a", "demi": "0,5"}}
         with mock.patch.object(app, "maintenant", lambda: DT(2026, 12, 14, 8)):
-            self.assertEqual([p["nom"] for p in a.equipe(q)["personnes"]], ["Bruno PETIT", "Chloé DURAND"])
+            self.assertEqual([(p["nom"], p["exclu"]) for p in a.equipe({**q, "exclusions": "compte_auto\nbruno petit ; 2026-12-09"})["personnes"]],
+                             [("Bruno PETIT", False), ("Chloé DURAND", False), ("compte_auto", True)])
             moi = a.semaine(q)
             self.assertEqual((moi["autre"], a.lus["tout"]), ("", False))
             r = a.semaine({**q, "personne": "b"})
@@ -417,6 +418,8 @@ class Bout_en_bout(unittest.TestCase):
                 r = a.semaine({**q, "personne": i})
                 self.assertEqual({k[1]: v for k, v in self.lignes().items() if k[0] == nom},
                                  {t["cle"]: t["attribue"] for e in r["epics"] for t in e["tickets"]})
+                # Exclue du rapport, la personne reste consultable.
+                self.assertEqual(a.semaine({**q, "personne": i, "exclusions": nom})["epics"], r["epics"])
             with self.assertRaisesRegex(ValueError, "aucun ticket récent"):
                 a.semaine({**q, "personne": "inconnu"})
             self.serveur.RequestHandlerClass.admin = False

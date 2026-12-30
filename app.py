@@ -24,7 +24,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "22"
+VERSION = "23"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -363,7 +363,7 @@ class Application:
         if self.assignes[0] != cle:
             tickets, _ = self.jira.chercher(
                 f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{lundi - calcul.FENETRE:%Y-%m-%d %H:%M}" '
-                "ORDER BY key ASC", ["assignee"])
+                "ORDER BY key ASC", ["assignee"], lot=500)
             qui = [t["fields"].get("assignee") or {} for t in tickets]
             self.assignes = cle, {a["displayName"]: a.get("key") or a.get("name") or "" for a in qui if a.get("displayName")}
         exclusions = calcul.Exclusions(q.get("exclusions", ""))
@@ -441,18 +441,23 @@ class Application:
                 l = self.lus = {"qui": (client, projet), "seuil": seuil, "tout": autre, "quand": ici, "bruts": bruts, "complet": complet,
                                 "champs": champs, "cats": semaine.categories(client)}
             if autre:
-                equipe = self._retenir_equipe(projet, semaine.personnes(l["bruts"], debut(lundi)))
+                equipe = self._retenir_equipe(projet, {i: n for i, n in semaine.personnes(l["bruts"], debut(lundi)).items()
+                                                       if i not in self.compte["ids"]})
                 if qui not in equipe:
                     raise ValueError("Cette personne n'a aucun ticket récent dans ce projet. Choisissez-en une autre dans la liste.")
                 compte = {"nom": equipe[qui], "ids": {qui}}
+                regles = q.get("exclusions", "")
+                if calcul.Exclusions(regles).limite(calcul.Segment(debut(lundi), calcul.FIN, qui, equipe[qui])) <= debut(lundi):
+                    regles = ""
             try:
                 presences, souci = self._presences_semaine(q, lundi), ""
             except ErreurConges as e:
                 presences, souci = None, str(e)
             res = semaine.vue(client, projet, compte, lundi, ici, l["bruts"], l["complet"], l["champs"], l["cats"], presences,
-                              q.get("exclusions", "") if autre else "")
+                              regles if autre else "")
         if self.config["projet"] != projet:
             self._retenir(projet=projet)
+        # Une personne exclue du rapport reste consultable ici ; seule une date de départ en cours de semaine est appliquée.
         return {**res, "souci_conges": souci, "lu": f"{l['quand']:%H:%M}", "autre": compte["nom"] if autre else ""}
 
     def _semaine_demandee(self, q):
@@ -476,22 +481,24 @@ class Application:
         return self.equipe_connue[1]
 
     def equipe(self, q):
-        """Personnes dont un administrateur du projet peut voir la semaine, hors exclusions."""
+        """Personnes dont un administrateur du projet peut voir la semaine, avec leur situation dans le rapport d'équipe."""
         projet, lundi, _ = self._semaine_demandee(q)
         self._exiger_admin(projet, "La semaine d'une autre personne est réservée")
         if not q.get("connues"):
             # Lecture légère, sans historique ; la semaine d'une personne complète la liste avec les anciens assignés.
             tickets, _ = self.jira.chercher(
                 f'project = "{projet}" AND assignee is not EMPTY AND updated >= "{debut(lundi) - calcul.FENETRE:%Y-%m-%d %H:%M}" '
-                "ORDER BY key ASC", ["assignee"])
+                "ORDER BY key ASC", ["assignee"], lot=500)
             qui = [t["fields"].get("assignee") or {} for t in tickets]
-            self._retenir_equipe(projet, {i: a.get("displayName") or i for a in qui if (i := a.get("key") or a.get("name"))})
-        exclusions = calcul.Exclusions(q.get("exclusions", ""))
-        gens = [(i, n) for i, n in self._retenir_equipe(projet, {}).items() if i not in self.compte["ids"]
-                and exclusions.limite(calcul.Segment(debut(lundi), calcul.FIN, i, n)) > debut(lundi)]
-        noms = [normaliser(n) for _, n in gens]
-        return {"personnes": [{"id": i, "nom": n if noms.count(normaliser(n)) == 1 else f"{n} ({i})"}
-                              for i, n in sorted(gens, key=lambda x: normaliser(x[1]))]}
+            self._retenir_equipe(projet, {i: a.get("displayName") or i for a in qui if (i := a.get("key") or a.get("name"))
+                                          and i not in self.compte["ids"]})
+        regles, res = calcul.Exclusions(q.get("exclusions", "")), []
+        gens = self._retenir_equipe(projet, {})
+        noms = [normaliser(n) for n in gens.values()]
+        for i, n in sorted(gens.items(), key=lambda x: normaliser(x[1])):
+            limite = regles.limite(calcul.Segment(debut(lundi), calcul.FIN, i, n))
+            res.append({"id": i, "nom": n if noms.count(normaliser(n)) == 1 else f"{n} ({i})", "exclu": limite <= debut(lundi)})
+        return {"personnes": res}
 
     def _presences_semaine(self, q, lundi):
         if not self.classeur or q.get("sans_conges"):

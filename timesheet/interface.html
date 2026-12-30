@@ -21,7 +21,7 @@ nav .point{display:inline-block;margin-left:8px;padding:0 7px;border-radius:9px;
 .barre{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .barre .titre{font-size:1.6rem;line-height:1.2;font-weight:600;margin:0 10px;color:var(--ink)}
 .barre .fin{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px}
-.qui{display:flex;align-items:center;gap:10px;margin-top:16px;font-weight:600}.qui select{width:auto;min-width:260px;max-width:100%;margin:0}
+.qui{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;font-weight:600}.qui .aide{margin:0}.qui select{width:auto;min-width:260px;max-width:100%;margin:0}
 .pas{padding:7px 13px;font-size:1.15rem;line-height:1.2}
 .phrase{font-size:1.08rem;margin:14px 0 18px;max-width:72ch}
 .frise{background:#fff;border:1px solid var(--line);border-radius:6px;transition:opacity .15s}.frise.attente{opacity:.45}
@@ -91,7 +91,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div class="barre"><button type="button" class="pas" id="s-avant" aria-label="Semaine précédente">‹</button><button type="button" class="pas" id="s-apres" aria-label="Semaine suivante">›</button>
 <h2 class="titre" id="s-titre" aria-live="polite"></h2>
 <div class="fin"><button type="button" id="s-actuelle">Cette semaine</button><button type="button" id="s-relire">Relire Jira</button><button type="button" class="principal" id="s-copier">Copier ma semaine</button></div></div>
-<label class="qui" id="s-zone-qui" hidden>Personne<select id="s-qui"></select></label>
+<label class="qui" id="s-zone-qui" hidden>Personne<select id="s-qui"></select><span class="aide" id="s-etat-qui" role="status"></span><button type="button" id="s-noms" hidden>Relire les noms</button></label>
 <p class="phrase" id="s-phrase"></p>
 <div class="msg" id="m-semaine" role="status"></div>
 <div class="frise" id="s-frise" hidden></div>
@@ -248,7 +248,7 @@ function montrer(vue) {
     $('vue-' + v).hidden = v !== vue;
     $('t-' + v).setAttribute('aria-selected', v === vue); $('t-' + v).tabIndex = v === vue ? 0 : -1;
   });
-  if (vue === 'semaine' && !semaine) chargerSemaine();
+  if (vue === 'semaine') semaine ? actualiser(60) : chargerSemaine();
 }
 VUES.forEach((v, i) => {
   $('t-' + v).addEventListener('click', () => montrer(v));
@@ -262,7 +262,7 @@ function majPoint() { $('point').hidden = !$('resume-jira').hidden && !$('resume
 
 // --- Ma semaine
 let semaine = null, lundi = '', demandeSemaine = 0, connecte = false, congesEnLecture = false;
-let admin = false, personne = '', equipeLue = {}, demandeEquipe = 0;  // un administrateur du projet peut voir la semaine des autres
+let admin = false, personne = '', equipeLue = {}, demandeEquipe = 0, equipeEnLecture = '';  // un administrateur du projet peut voir la semaine des autres
 const TONS = ['#1f5fa8', '#8a3f73', '#23704a', '#96590a', '#14707b', '#a63d2b'], tons = new Map();
 function ton(epic) {
   if (!epic) return '#566773';
@@ -277,17 +277,30 @@ function titreSemaine(iso) {
   const ma = MOIS[a.getMonth()], mb = MOIS[b.getMonth()], ya = a.getFullYear(), yb = b.getFullYear();
   return `Semaine du ${a.getDate()}${ma !== mb ? ' ' + ma : ''}${ya !== yb ? ' ' + ya : ''} au ${b.getDate()} ${mb} ${yb}`;
 }
+let lueLe = 0;  // instant de la dernière lecture affichée
+// Relecture sans clic : au retour sur l'écran, puis toutes les cinq minutes tant qu'il est visible.
+function actualiser(age) {
+  if (!semaine || !connecte || $('vue-semaine').hidden || document.hidden || $('s-relire').disabled) return;
+  if (Date.now() - lueLe >= age * 1000) chargerSemaine(lundi, true, true);
+}
+document.addEventListener('visibilitychange', () => actualiser(60));
+setInterval(() => actualiser(300), 30000);
 const nomChoisi = () => $('s-qui').selectedOptions[0]?.textContent || '';
 function remplirEquipe(gens) {
   const garder = personne && !gens.some(g => g.id === personne) ? [{id: personne, nom: nomChoisi()}] : [];
-  $('s-qui').replaceChildren(el('option', 'Moi', {value: ''}), ...[...garder, ...gens].map(g => el('option', g.nom, {value: g.id})));
+  const options = l => l.map(g => el('option', g.nom, {value: g.id})), exclus = gens.filter(g => g.exclu);
+  $('s-qui').replaceChildren(el('option', 'Moi', {value: ''}), ...options([...garder, ...gens.filter(g => !g.exclu)]));
+  if (exclus.length) { const o = el('optgroup', null, {label: 'Exclus du rapport d’équipe'}); o.append(...options(exclus)); $('s-qui').append(o); }
   $('s-qui').value = personne;
 }
 function choisirAdmin(oui) {
   admin = oui; $('s-zone-qui').hidden = !admin; $('t-semaine').textContent = admin ? 'Semaines' : 'Ma semaine';
-  if (admin) return chargerEquipe();
+  if (admin) {
+    if (!$('s-qui').options.length) remplirEquipe([]);  // « Moi » reste proposé même si les noms ne sont pas lus
+    return chargerEquipe();
+  }
   const autre = personne;
-  demandeEquipe++; equipeLue = {}; personne = ''; remplirEquipe([]);
+  demandeEquipe++; equipeEnLecture = ''; equipeLue = {}; $('s-etat-qui').textContent = ''; $('s-noms').hidden = true; personne = ''; remplirEquipe([]);
   if (autre) { semaine = null; chargerSemaine(); }
 }
 // La liste est relue si la semaine demandée est plus ancienne que celles déjà couvertes.
@@ -296,16 +309,25 @@ async function chargerEquipe(connues = false) {
   if (!admin || !connecte || !projet) return;
   const couverte = equipeLue.projet === projet && equipeLue.exclusions === exclusions && equipeLue.lundi <= lundi;
   if (couverte && !connues) return;
+  const cle = JSON.stringify([projet, exclusions, lundi, couverte]);
+  if (equipeEnLecture === cle) return;  // déjà demandée
+  equipeEnLecture = cle;
   const n = ++demandeEquipe;
+  $('s-noms').hidden = true;
+  if (!couverte) $('s-etat-qui').textContent = 'Lecture des noms dans Jira…';
   try {
     const r = await api('equipe', {projet, exclusions, lundi, connues: couverte});
     if (n !== demandeEquipe) return;
     if (!couverte) equipeLue = {projet, exclusions, lundi};
     remplirEquipe(r.personnes);
-  } catch (e) { if (n === demandeEquipe) message('m-semaine', 'Liste de l’équipe indisponible. ' + e.message, 'alerte'); }
+    $('s-etat-qui').textContent = r.personnes.length ? '' : `Aucune autre personne n’a de ticket récent dans le projet ${projet}.`;
+    $('s-noms').hidden = !!r.personnes.length;
+  } catch (e) { if (n === demandeEquipe) { $('s-etat-qui').textContent = 'Noms indisponibles. ' + e.message; $('s-noms').hidden = false; } }
+  if (n === demandeEquipe) equipeEnLecture = '';
 }
+$('s-noms').addEventListener('click', () => { equipeLue = {}; chargerEquipe(); });
 $('s-qui').addEventListener('change', () => { personne = $('s-qui').value; chargerSemaine(); });
-async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = false) {
+async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = false, discret = false) {
   lundi = cible;
   const n = ++demandeSemaine, actuelle = lundiDe(new Date());
   $('s-titre').textContent = titreSemaine(lundi);
@@ -316,7 +338,8 @@ async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = fal
     message('m-semaine', connecte ? 'Indiquez la clé de votre projet pour voir votre semaine. ' : 'Connectez-vous à Jira pour voir votre semaine. ' + ($('m-connexion').textContent || ''), 'alerte');
     return $('m-semaine').append(allerReglages('Ouvrir les réglages'));
   }
-  $('s-frise').classList.add('attente'); $('s-relire').disabled = true;
+  if (!discret) $('s-frise').classList.add('attente');
+  $('s-relire').disabled = true;
   const autreQui = semaine && semaine.personne !== personne;
   if (autreQui) { $('s-frise').hidden = true; $('s-pied').replaceChildren(); }  // jamais la semaine d'une personne sous le nom d'une autre
   $('s-copier').textContent = personne ? 'Copier cette semaine' : 'Copier ma semaine';
@@ -324,13 +347,18 @@ async function chargerSemaine(cible = lundi || lundiDe(new Date()), forcer = fal
   try {
     const r = await api('semaine', {...demande(), lundi, personne, forcer});
     if (n !== demandeSemaine) return;
-    semaine = {...r, personne};
+    semaine = {...r, personne}; lueLe = Date.now();
     message('m-semaine', '');
     $('voir-semaine').hidden = false;
     dessiner();
     chargerEquipe(!!personne);
   } catch (e) {
     if (n !== demandeSemaine) return;
+    if (discret && semaine) {  // la dernière lecture reste affichée
+      lueLe = Date.now(); message('m-semaine', `Actualisation impossible, affichage de ${semaine.lu}. ${e.message}`, 'alerte');
+      $('s-frise').classList.remove('attente'); $('s-relire').disabled = false;
+      return;
+    }
     semaine = null; $('voir-semaine').hidden = true; $('s-frise').hidden = true; $('s-pied').replaceChildren(); $('s-copier').disabled = true;
     message('m-semaine', e.message, 'erreur');
   }
@@ -361,7 +389,7 @@ function heures(x, r) {
   return d;
 }
 function dessiner() {
-  const r = semaine, frise = $('s-frise'), pied = [];
+  const r = semaine, frise = $('s-frise'), pied = [], ouverts = new Set([...frise.querySelectorAll('details[open]')].map(d => d.dataset.cle));
   $('s-phrase').textContent = phrase(r); $('s-copier').disabled = !r.epics.length; frise.hidden = false;
   const tete = el('div', null, {className: 'rang jours'}), cases = el('div', null, {className: 'cases'});
   r.jours.forEach(j => {
@@ -378,6 +406,7 @@ function dessiner() {
     lib.append(el('span', e.nom || 'Sans Epic'), ...(e.version ? [el('small', e.version)] : []));
     rang.append(lib, e.tickets.length > 1 ? heures(e, r) : el('div'));
     groupe.append(rang, ...e.tickets.map(x => ligneTicket(x, r)));
+    groupe.querySelectorAll('details').forEach(d => { d.open = ouverts.has(d.dataset.cle); });
     frise.append(groupe);
   });
   if (r.epics.length) {
@@ -419,7 +448,7 @@ function ligneTicket(x, r) {
   plus.append(el('p', `${x.type}, statut « ${x.statut} »` + (x.sprints.length ? `, ${x.sprints.join(', ')}` : ', sans sprint') + '.'));
   x.transitions.forEach(y => { const li = el('li'); li.append(el('span', y.quand), `passé de « ${y.de} » à « ${y.vers} »`); ul.append(li); });
   plus.append(x.transitions.length ? ul : el('p', 'Le statut n’a pas changé cette semaine.'), ...x.alertes.map(a => el('p', '⚠ ' + a)));
-  d.append(s, plus);
+  d.append(s, plus); d.dataset.cle = x.cle;
   return d;
 }
 function texteSemaine(r) {
@@ -711,6 +740,7 @@ $('generer').addEventListener('click', ev => pendant(ev.target, 'm-generer', asy
   const r = t.resultat, liens = el('div', null, {className: 'liens'});
   liens.append(el('a', 'Ouvrir le rapport', {href: '/rapport/' + r.nom_html, target: '_blank'}));
   message('m-generer', 'Rapport généré et contrôlé.');
+  lueLe = 0;  // « Ma semaine » sera relue dès son affichage
   $('resultat').append(liens, ...liste('Fichiers', [r.html, ...(r.sauvegarde ? ['Version précédente : ' + r.sauvegarde] : [])]),
     ...liste('Semaines', r.semaines), ...liste('Contrôles réussis', r.controles),
     ...liste('Limites à signaler', r.limites.length ? r.limites : ['Aucune détectée.']));

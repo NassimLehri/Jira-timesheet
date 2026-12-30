@@ -21,10 +21,11 @@ C'est l'écran d'accueil une fois Jira et le projet réglés. Il montre, jour pa
 - barre vide : il était à votre nom, mais à faire, en attente ou terminé.
 
 Les flèches changent de semaine. Un clic sur une ligne montre les changements de statut. « Copier ma semaine » copie un résumé en texte.
-Un administrateur du projet dans Jira y choisit aussi une autre personne de l'équipe, hors comptes exclus ; les autres ne voient que leur
+Un administrateur du projet dans Jira y choisit aussi une autre personne de l'équipe ; les autres ne voient que leur
 semaine. La liste contient les personnes ayant des tickets récents dans le projet.
 Rien n'est écrit : cet écran ne crée ni ne modifie aucun rapport. Il décrit l'état des tickets dans Jira, pas les heures travaillées.
-Jira est relu au plus toutes les cinq minutes, ou tout de suite avec « Relire Jira ».
+L'écran se relit seul quand on y revient, après la génération d'un rapport, puis toutes les cinq minutes tant qu'il est visible ;
+« Relire Jira » le fait tout de suite. Si Jira ne répond pas, la dernière lecture reste affichée avec un avertissement.
 
 ## Réglages et rapport du mois
 

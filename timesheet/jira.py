@@ -141,21 +141,21 @@ class Jira:
             }
         return self._champs
 
-    def chercher(self, jql, champs, historique=False, progres=None):
+    def chercher(self, jql, champs, historique=False, progres=None, lot=50):
         """Tous les résultats, paginés. Renvoie (tickets, complet)."""
-        params = {"jql": jql, "fields": ",".join(champs), "maxResults": 50, "validateQuery": "false"}
+        params = {"jql": jql, "fields": ",".join(champs), "maxResults": lot, "validateQuery": "false"}
         if historique:
             params["expand"] = "changelog"
         tickets, depart = {}, 0
         while True:
             page = self.get("search", startAt=depart, **params)
-            lot, total = page.get("issues", []), page.get("total", 0)
-            for t in lot:
+            recus, total = page.get("issues", []), page.get("total", 0)
+            for t in recus:
                 tickets[t["key"]] = t
-            depart += len(lot)
+            depart += len(recus)
             if progres:
                 progres(min(depart, total), total)
-            if not lot or depart >= total:
+            if not recus or depart >= total:
                 break
         if historique:
             for cle, t in tickets.items():
