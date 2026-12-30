@@ -513,7 +513,7 @@ class Presences:
             "libres": sorted({l for t, l in libelles.items() if t not in siennes}, key=normaliser),
             "personnes": self.rapprocher(noms, libelles, connus, conflits) if noms else None,
             "codes": [{"code": c, "nombre": n, "sens": self.codes.get(c)}
-                      for c, n in sorted(codes.items(), key=lambda x: -x[1])[:20]],
+                      for c, n in sorted(codes.items(), key=lambda x: (x[0] in self.codes, -x[1]))[:20]],
             "modifie": f"{self.classeur.modifie:%d/%m/%Y à %H:%M}" if self.classeur.modifie else None,
             "lecture": self.classeur.lecture, "ignores": self.ignores, "details": self.details,
         }

@@ -344,10 +344,10 @@ function personnes(r) {
   return res;
 }
 $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conges', async () => {
-  const q = demande(), r = await api('grille', q), sens = {present: 'présent', absent: 'absent', demi: 'demi-journée'};
+  const q = demande(), r = await api('grille', q);
   ongletsMemorises = q.onglets;
   $('nom-onglet').value = r.nom_onglet;
-  const inconnus = r.codes.some(c => !c.sens);
+  const horsLegende = r.codes.filter(c => !c.sens), inconnus = horsLegende.length > 0;
   message('m-conges', '', inconnus ? 'alerte' : '');
   // Étape repliée : elle le reste si tout est en ordre.
   if (!$('resume-conges').hidden) {
@@ -363,7 +363,7 @@ $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conge
     el('div', `Dates du ${r.du} au ${r.au}. ` + (r.lecture ? `Classeur ${r.lecture}. ` : '') + (r.modifie ? `Classeur enregistré le ${r.modifie}.` : r.lecture ? '' : 'Date d’enregistrement inconnue.')),
     ...(r.ignores.length ? [el('p', 'Sans grille de dates, ignoré : ' + r.ignores.join(', ') + '.\n' + r.details.join('\n'))] : []),
     ...personnes(r),
-    ...liste('Codes trouvés en semaine', r.codes.map(c => `${c.code} : ${sens[c.sens] || 'hors légende, ne sera pas déduit'} (${c.nombre} fois)`)));
+    ...(inconnus ? liste('Codes inconnus, qui ne seront pas déduits', horsLegende.map(c => `${c.code} (${c.nombre} fois)`)) : []));
 }));
 
 const portee = () => document.querySelector('[name=portee]:checked').value;
