@@ -88,13 +88,17 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <div><label class="champ">ou son chemin sur ce poste<input id="chemin"></label><div class="actions" style="margin-top:8px"><button type="button" id="lire-chemin">Lire ce chemin</button></div></div>
 </div></details>
 <div id="zone-grille" class="sous" hidden>
-<fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:650">Onglets à lire</legend><div id="onglets"></div><p class="aide" id="aide-onglets"></p></fieldset>
+<fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:650">Onglets à lire</legend>
+<label class="choix"><input type="radio" name="regle" value="periode" checked> Selon la période du rapport</label>
+<div id="zone-nom-onglet" style="margin:0 0 10px 24px"><label class="champ">Nom de l’onglet, sans l’année<input id="nom-onglet" autocomplete="off"></label><p class="aide">L’année du rapport est ajoutée, ainsi que la précédente en janvier et la suivante en décembre.</p></div>
+<label class="choix"><input type="radio" name="regle" value="fixe"> Toujours les onglets cochés</label>
+<div id="onglets" class="sous" style="margin-top:10px;padding-top:8px"></div><p class="aide" id="aide-onglets"></p></fieldset>
 <div class="grille" style="margin-top:14px">
 <label class="champ">Codes « présent »<input id="l-present" value="1"></label>
 <label class="champ">Codes « absent »<input id="l-absent" value="C a"></label>
 <label class="champ">Codes « demi-journée »<input id="l-demi" value="0,5"></label>
 </div>
-<p class="aide">Vérifiez ces codes avec la légende de votre fichier. Séparez les codes par des espaces.</p>
+<p class="aide">Vérifiez ces codes avec la légende de votre fichier. Séparez les codes par des espaces. Ces choix sont enregistrés dans le fichier de réglages.</p>
 <div class="actions"><button type="button" id="verifier-grille">Vérifier la grille</button></div>
 </div></div>
 <div id="sans" hidden><label class="champ" style="margin-top:12px">Pourquoi ? Ce motif figurera dans le rapport.<input id="motif-sans" placeholder="Fichier SharePoint inaccessible"></label></div>
@@ -224,7 +228,10 @@ function afficherOnglets(r) {
   $('onglets').replaceChildren(...r.onglets.map(o => {
     const l = el('label', null, {className: 'choix'});
     const c = el('input', null, {type: 'checkbox', value: o});
-    c.addEventListener('change', () => { if ($('onglets').querySelector(':checked')) $('verifier-grille').click(); });
+    c.addEventListener('change', () => pendant(null, 'm-conges', async () => {
+      if (regle() === 'fixe') await enregistrerRegle();
+      if ($('onglets').querySelector(':checked')) $('verifier-grille').click();
+    }));
     c.checked = ongletsMemorises.includes(o);
     l.append(c, ' ' + o);
     return l;
@@ -234,12 +241,32 @@ function afficherOnglets(r) {
   message('m-conges', r.nom + ' est lu' + (r.origine ? ' (' + r.origine + ')' : '') + '. Sélectionnez les onglets qui couvrent la période.');
   return choisirOnglets();
 }
+const regle = () => document.querySelector('[name=regle]:checked').value;
+function choisirRegle(r) {
+  document.querySelector(`[name=regle][value=${r}]`).checked = true;
+  $('zone-nom-onglet').hidden = r !== 'periode';
+}
+async function enregistrerRegle() {
+  const fixes = regle() === 'fixe' ? [...$('onglets').querySelectorAll(':checked')].map(c => c.value) : [];
+  $('nom-onglet').value = (await api('choix_onglets', {fixes, nom: $('nom-onglet').value})).nom;
+}
+document.querySelectorAll('[name=regle], #nom-onglet').forEach(e => e.addEventListener('change', () => pendant(null, 'm-conges', async () => {
+  choisirRegle(regle());
+  await enregistrerRegle();
+  await choisirOnglets();
+})));
+['l-present', 'l-absent', 'l-demi'].forEach(id => $(id).addEventListener('change', () => {
+  if ($('onglets').querySelector(':checked')) $('verifier-grille').click();
+}));
 // Onglets de la période : année du rapport, plus la précédente en janvier et la suivante en décembre.
 async function choisirOnglets() {
   if ($('zone-grille').hidden) return;
   const cases = [...$('onglets').querySelectorAll('input')];
   const r = await api('onglets', {mois: $('mois').value, annee: $('annee').value});
-  if (r.onglets && r.prefixe) {
+  if (r.onglets && regle() === 'fixe') {
+    if (r.onglets.length || r.manquants.length) cases.forEach(c => { c.checked = r.onglets.includes(c.value); });
+    $('aide-onglets').textContent = r.manquants.length ? 'Introuvable : ' + r.manquants.join(', ') + '.' : 'Ces onglets seront lus à chaque lancement.';
+  } else if (r.onglets && r.prefixe) {
     cases.forEach(c => { c.checked = r.onglets.includes(c.value); });
     $('aide-onglets').textContent = 'Choisis selon la période du rapport.' + (r.manquants.length ? ' Introuvable ou en plusieurs exemplaires : ' + r.manquants.join(', ') + '.' : '');
   } else if (r.onglets) {
@@ -311,6 +338,7 @@ function personnes(r) {
 $('verifier-grille').addEventListener('click', ev => pendant(ev.target, 'm-conges', async () => {
   const q = demande(), r = await api('grille', q), sens = {present: 'présent', absent: 'absent', demi: 'demi-journée'};
   ongletsMemorises = q.onglets;
+  $('nom-onglet').value = r.nom_onglet;
   const inconnus = r.codes.some(c => !c.sens);
   message('m-conges', '', inconnus ? 'alerte' : '');
   // Étape repliée : elle le reste si tout est en ordre.
@@ -416,7 +444,8 @@ api('initial').then(async c => {
   $('aide-lien').textContent = (c.excel ? 'Excel ouvre le classeur en lecture seule avec votre compte Microsoft. S’il échoue, le navigateur prend le relais.' : 'Le navigateur utilise votre session Microsoft.') + ' Au prochain lancement, le classeur sera relu automatiquement.';
   $('version').textContent = 'Version ' + c.version + '.';
   $('url').value = c.url; $('racine').value = c.racine;
-  $('utilisateur').value = c.utilisateur; $('projet').value = c.projet; $('mois').value = c.mois || new Date().getMonth() + 1; $('annee').value = c.annee || new Date().getFullYear();
+  $('utilisateur').value = c.utilisateur; $('projet').value = c.projet; $('mois').value = new Date().getMonth() + 1; $('annee').value = new Date().getFullYear();
+  $('nom-onglet').value = c.prefixe_onglets; choisirRegle(c.onglets_fixes.length ? 'fixe' : 'periode');
   $('exclusions').value = c.exclusions; $('dossier').value = c.dossier_conges;
   porteeVoulue = c.portee === 'equipe' ? 'equipe' : 'moi';
   Object.entries(c.correspondances).forEach(([k, v]) => correspondances.set(k, v));

@@ -408,6 +408,26 @@ class Bout_en_bout(unittest.TestCase):
             a.oublier({})
             self.assertNotIn(url, ini.read_text("utf-8-sig") + config.read_text("utf-8"))
 
+    def test_defauts_et_onglets_fixes(self):
+        config, defaut = self.racine / "config.json", self.racine / "defaut.ini"
+        defaut.write_text("[jira]\nprojet = EQUIPE\njeton = secret\n[conges]\nonglet = Equipe A\ncodes_absent = C rtt\n", "utf-8")
+        q = {"mois": "12", "annee": "2026"}
+        with mock.patch.object(app, "CONFIG", config), mock.patch.object(app, "ANCIENNE_CONFIG", self.racine / "rien"), \
+                mock.patch.object(app, "DEFAUTS", defaut):
+            a = app.Application()
+            i = a.initial({})
+            self.assertEqual((i["projet"], i["prefixe_onglets"], i["legende"], i["jeton_memorise"]), ("EQUIPE", "Equipe A", {"absent": "C rtt"}, False))
+            a._retenir(projet="AUTRE")
+            self.assertEqual(app.Application().initial({})["projet"], "AUTRE")  # le choix de la personne l'emporte
+            a.classeur = Classeur(demo.classeur(demo.grille_demo(L), "Equipe A 2026"), "g.xlsx")
+            a.choix_onglets({"fixes": ["Equipe A 2026", "Disparu"], "nom": "Equipe A"})
+            self.assertEqual(a.onglets({**q, "annee": "2031"}), {"onglets": ["Equipe A 2026"], "manquants": ["Disparu"], "prefixe": ""})
+            b = app.Application()
+            self.assertEqual(b.initial({})["onglets_fixes"], ["Equipe A 2026", "Disparu"])
+            self.assertIn("onglets_fixes = Equipe A 2026; Disparu", (self.racine / "reglages.ini").read_text("utf-8-sig"))
+            self.assertEqual(b.choix_onglets({"nom": "Equipe B 2026"})["nom"], "Equipe B")
+            self.assertEqual(app.Application().config["onglets_fixes"], [])
+
     def test_prefixe_retenu(self):
         a = app.Application({"url": self.jira.url})
         q = {"mois": "12", "annee": "2026"}

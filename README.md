@@ -31,7 +31,8 @@ Le navigateur s'ouvre sur l'application, accessible uniquement depuis votre post
 
 Les onglets sont choisis selon la période du rapport : « nom année » (par exemple « Equipe 2026 »), plus l'année précédente pour un
 rapport de janvier et la suivante pour un rapport de décembre. Le nom est déduit du classeur ; s'il y en a plusieurs possibles, cochez
-l'onglet une fois et il sera retenu sur votre poste.
+l'onglet une fois et il sera retenu sur votre poste. « Toujours les onglets cochés » remplace cette règle.
+Le mois et l'année en cours sont proposés à chaque lancement.
 
 La dernière lecture réussie est refaite à chaque lancement, avec la même légende. Un fichier choisi avec
 « Choisir le classeur » fait exception : le navigateur ne donne pas son emplacement. Pour le relire seul, indiquez son chemin.
@@ -69,6 +70,8 @@ Avant d'écrire, l'application compare les deux formats et vérifie que les arch
 - `reglages.ini`, dans le même dossier, est fait pour être modifié à la main : connexion à Jira, projet, classeur de congés, onglet et codes,
   dossier des rapports. « Ouvrir le fichier de réglages » l'ouvre depuis la page. Seul ce qui y manque est demandé. Un jeton écrit dans ce
   fichier est chiffré par Windows puis retiré du fichier à la lecture suivante.
+- `reglages-defaut.ini`, facultatif, se place à côté de `app.py` : même format, il remplit les champs encore vides (projet et onglet d'une
+  équipe, par exemple). Il n'est pas versionné. Un jeton n'y est jamais lu.
 - Le jeton n'est mémorisé que si « Me connecter automatiquement au lancement » est coché, et seulement sous Windows : il est chiffré par Windows
   et lisible uniquement depuis votre session. Le contenu du fichier de congés n'est jamais enregistré.
 - Le profil conservé est réutilisé pendant 30 jours sans interroger Jira. « Revérifier mon profil » l'actualise tout de suite. Il est

@@ -15,7 +15,8 @@ CHAMPS = (
     ("conges", "dossier", "dossier_conges", "Dossier du classeur dans SharePoint, seulement si Excel ne le trouve pas"),
     ("conges", "fichier", "chemin_conges", "Ou chemin du classeur sur ce poste"),
     ("conges", "onglet", "prefixe_onglets", "Nom de l'onglet sans l'année : « Equipe » pour « Equipe 2026 »"),
-    ("conges", "codes_present", "present", "Codes de la grille, séparés par des espaces"),
+    ("conges", "onglets_fixes", "onglets_fixes", "Ou onglets à toujours lire, séparés par des points-virgules : ils remplacent le choix selon la période"),
+    ("conges", "codes_present", "present", "Codes de la grille, séparés par des espaces : présent, absent, demi-journée"),
     ("conges", "codes_absent", "absent", ""),
     ("conges", "codes_demi", "demi", ""),
     ("rapports", "dossier", "racine", "Dossier des rapports"),
@@ -50,6 +51,8 @@ def ecrire(chemin, valeurs):
             courante = section
         if aide:
             lignes.append(f"# {aide}")
-        lignes.append(f"{cle} = {' '.join(str(valeurs.get(reglage) or '').split())}".rstrip())
+        v = valeurs.get(reglage) or ""
+        v = "; ".join(v) if isinstance(v, list) else str(v)
+        lignes.append(f"{cle} = {' '.join(v.split())}".rstrip())
         lignes.append("")
     chemin.write_text("\n".join(lignes), "utf-8-sig")

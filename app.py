@@ -23,16 +23,17 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "12"
+VERSION = "13"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
 ANCIENNE_CONFIG = ICI / "config.json"
+DEFAUTS = ICI / "reglages-defaut.ini"  # facultatif, propre à une équipe : même format, complète les champs vides
 REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
 VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
         "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
-        "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "legende": {},
+        "lecture_conges": "", "chemin_conges": "", "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "legende": {},
         # Profil constaté dans Jira : {projet: {"admin": bool, "verifie": date}}, pour ce compte uniquement.
         "compte": "", "droits": {}}
 VALIDITE_DROITS = timedelta(days=30)
@@ -109,12 +110,13 @@ class Application:
         lu["projet"] = lu["projet"].upper()
         lu["racine"] = lu["racine"] or VIDE["racine"]
         lu["prefixe_onglets"] = prefixe_onglet(lu["prefixe_onglets"]) or lu["prefixe_onglets"]
+        lu["onglets_fixes"] = self._liste(lu["onglets_fixes"])
         avant = dict(self.config)
         self.config.update(lu, legende=legende)
         if (lu["url"], lu["utilisateur"]) != (avant["url"], avant["utilisateur"]):
             self.config.update(jeton="", compte="", droits={})
         if lu["lien_conges"] and lu["lien_conges"] != avant["lien_conges"]:
-            self.config["lecture_conges"] = "sharepoint_excel" if sharepoint.excel_possible() else "sharepoint_navigateur"
+            self.config["lecture_conges"] = self._lecture_sharepoint()
         elif lu["chemin_conges"] and lu["chemin_conges"] != avant["chemin_conges"]:
             self.config["lecture_conges"] = "classeur_chemin"
         if jeton and not lu["url"]:
@@ -128,6 +130,37 @@ class Application:
                 self.alerte_reglages = ("Le jeton du fichier de réglages n'a pas pu être chiffré sur ce poste : retirez-le du fichier "
                                         "et saisissez-le dans la page.")
         if self.config != avant or jeton:
+            self._ecrire()
+
+    @staticmethod
+    def _liste(texte):
+        return [m.strip() for m in texte.split(";") if m.strip()]
+
+    @staticmethod
+    def _lecture_sharepoint():
+        return "sharepoint_excel" if sharepoint.excel_possible() else "sharepoint_navigateur"
+
+    def _completer(self):
+        """Remplit les champs encore vides avec reglages-defaut.ini, s'il est fourni avec l'application."""
+        try:
+            lu = reglages.lire(DEFAUTS)
+        except OSError:
+            return
+        except reglages.ErreurReglages as e:
+            self.alerte_reglages = self.alerte_reglages or str(e)
+            return
+        lu.pop(None)  # un jeton est personnel
+        legende = {k: v for k in ("present", "absent", "demi") if (v := lu.pop(k))}
+        lu["onglets_fixes"] = self._liste(lu["onglets_fixes"])
+        if self.config["prefixe_onglets"]:
+            lu["onglets_fixes"] = []
+        neufs = {k: v for k, v in lu.items() if v and self.config[k] in (VIDE[k], "", [])}
+        if {**legende, **self.config["legende"]} != self.config["legende"]:
+            neufs["legende"] = {**legende, **self.config["legende"]}
+        if "lien_conges" in neufs and not self.config["lecture_conges"]:
+            neufs["lecture_conges"] = self._lecture_sharepoint()
+        if neufs:
+            self.config.update(neufs)
             self._ecrire()
 
     def ouvrir_reglages(self, _):
@@ -152,6 +185,7 @@ class Application:
     def initial(self, _):
         if not self.demo:
             self._relire_reglages()
+            self._completer()
         visible = {k: v for k, v in self.config.items() if k != "jeton"}
         return {**visible, "version": VERSION, "reglages": "" if self.demo else str(CONFIG.with_name(REGLAGES)),
                 "alerte_reglages": self.alerte_reglages, "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
@@ -299,8 +333,19 @@ class Application:
         """Onglets à lire pour la période ; None si elle est incomplète ou le classeur pas encore lu."""
         if not (self.classeur and q.get("mois") and q.get("annee")):
             return {"onglets": None, "manquants": [], "prefixe": ""}
+        fixes = self.config["onglets_fixes"]
+        if fixes:
+            noms = {normaliser(n): n for n in self.classeur.onglets}
+            return {"onglets": [noms[normaliser(f)] for f in fixes if normaliser(f) in noms],
+                    "manquants": [f for f in fixes if normaliser(f) not in noms], "prefixe": ""}
         prefixe = self.config["prefixe_onglets"] or self._prefixe(self.config["onglets"])
         return onglets_periode(self.classeur.onglets, int(q["annee"]), int(q["mois"]), prefixe)
+
+    def choix_onglets(self, q):
+        """Enregistre la règle : toujours ces onglets, ou « nom + année » selon la période."""
+        nom = q.get("nom", "").strip()
+        self._retenir(onglets_fixes=[str(o) for o in q.get("fixes", [])], prefixe_onglets=prefixe_onglet(nom) or nom)
+        return {"nom": self.config["prefixe_onglets"]}
 
     @staticmethod
     def _prefixe(onglets):
@@ -311,8 +356,9 @@ class Application:
     def grille(self, q):
         presences = self._presences(q)
         choisis = [str(o) for o in q["onglets"]]
-        self._retenir(onglets=choisis, prefixe_onglets=self._prefixe(choisis) or self.config["prefixe_onglets"], legende={str(k): str(v) for k, v in q["legende"].items()})
-        return presences.apercu(self._personnes(q))
+        self._retenir(onglets=choisis, prefixe_onglets=self.config["prefixe_onglets"] or ("" if self.config["onglets_fixes"] else self._prefixe(choisis)),
+                      legende={str(k): str(v) for k, v in q["legende"].items()})
+        return {**presences.apercu(self._personnes(q)), "nom_onglet": self.config["prefixe_onglets"]}
 
     def _demande(self, q):
         equipe = q.get("portee") == "equipe"
@@ -371,7 +417,7 @@ class Application:
         return self.travail
 
 
-ROUTES = {"initial", "ouvrir_reglages", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "grille", "semaines", "generer", "suivi"}
+ROUTES = {"initial", "ouvrir_reglages", "connexion", "droits", "oublier", "classeur_chemin", "sharepoint_excel", "sharepoint_navigateur", "onglets", "choix_onglets", "grille", "semaines", "generer", "suivi"}
 
 
 class Requete(BaseHTTPRequestHandler):
