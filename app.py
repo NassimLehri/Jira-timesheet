@@ -23,7 +23,7 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "13"
+VERSION = "14"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
@@ -163,16 +163,21 @@ class Application:
             self.config.update(neufs)
             self._ecrire()
 
+    @staticmethod
+    def _chemin_reglages():
+        # Le Python du Microsoft Store redirige AppData : realpath donne l'emplacement visible par le Bloc-notes.
+        return os.path.realpath(CONFIG.with_name(REGLAGES))
+
     def ouvrir_reglages(self, _):
         """Ouvre reglages.ini dans l'éditeur de texte du poste, si possible."""
         if self.demo:
             raise ValueError("La démonstration n'a pas de fichier de réglages.")
         self._relire_reglages()
-        ini = CONFIG.with_name(REGLAGES)
+        ini = self._chemin_reglages()
         if sys.platform == "win32":
-            subprocess.Popen(["notepad.exe", str(ini)])
+            subprocess.Popen(["notepad.exe", ini])
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", "-t", str(ini)])
+            subprocess.Popen(["open", "-t", ini])
         return {"ouvert": sys.platform in ("win32", "darwin")}
 
     def _projets(self, racine):
@@ -187,7 +192,7 @@ class Application:
             self._relire_reglages()
             self._completer()
         visible = {k: v for k, v in self.config.items() if k != "jeton"}
-        return {**visible, "version": VERSION, "reglages": "" if self.demo else str(CONFIG.with_name(REGLAGES)),
+        return {**visible, "version": VERSION, "reglages": "" if self.demo else self._chemin_reglages(),
                 "alerte_reglages": self.alerte_reglages, "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
                 "projets": self._projets(self.config["racine"]), "demo": self.demo,
                 "excel": sharepoint.excel_possible()}
@@ -506,7 +511,14 @@ def main():
     p.add_argument("--demo", action="store_true", help="utiliser un Jira fictif, sans accès réseau")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--sans-navigateur", action="store_true")
+    p.add_argument("--reglages", action="store_true", help="ouvrir le fichier de réglages, sans lancer l'application")
     a = p.parse_args()
+    if a.reglages:
+        app = Application()
+        app.initial({})
+        app.ouvrir_reglages({})
+        print(f"Fichier de réglages : {app._chemin_reglages()}")
+        return
     infos = None
     if a.demo:
         import demo

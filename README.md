@@ -68,7 +68,8 @@ Avant d'écrire, l'application compare les deux formats et vérifie que les arch
 - Les réglages (adresse de Jira, projet, période, dossier, lien et onglets des congés, exclusions, noms rapprochés de la grille) sont mémorisés
   dans votre profil : `%APPDATA%\timesheet-jira\config.json` sous Windows. Ils survivent aux mises à jour de l'application.
 - `reglages.ini`, dans le même dossier, est fait pour être modifié à la main : connexion à Jira, projet, classeur de congés, onglet et codes,
-  dossier des rapports. « Ouvrir le fichier de réglages » l'ouvre depuis la page. Seul ce qui y manque est demandé. Un jeton écrit dans ce
+  dossier des rapports. « Ouvrir le fichier de réglages » l'ouvre depuis la page, et `ouvrir-reglages.bat`
+  d'un double-clic sous Windows. Seul ce qui y manque est demandé. Un jeton écrit dans ce
   fichier est chiffré par Windows puis retiré du fichier à la lecture suivante.
 - `reglages-defaut.ini`, facultatif, se place à côté de `app.py` : même format, il remplit les champs encore vides (projet et onglet d'une
   équipe, par exemple). Il n'est pas versionné. Un jeton n'y est jamais lu.
