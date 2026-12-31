@@ -173,16 +173,25 @@ def _powershell(env, delai):
     return lignes
 
 
-def dossier_telechargements():
+def dossier_windows(valeur, defaut):
+    """Dossier personnel, à son emplacement réel s'il a été déplacé (OneDrive, autre disque)."""
     if sys.platform == "win32":
         import winreg
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                                 r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
-                return Path(os.path.expandvars(winreg.QueryValueEx(k, "{374DE290-123F-4565-9164-39C4925E467B}")[0]))
+                return Path(os.path.expandvars(winreg.QueryValueEx(k, valeur)[0]))
         except OSError:
             pass
-    return Path.home() / "Downloads"
+    return Path.home() / defaut
+
+
+def dossier_telechargements():
+    return dossier_windows("{374DE290-123F-4565-9164-39C4925E467B}", "Downloads")
+
+
+def dossier_documents():
+    return dossier_windows("Personal", "Documents")
 
 
 def lire_par_navigateur(url, delai=120, dossier=None, ouvrir=webbrowser.open, pas=0.5):

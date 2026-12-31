@@ -4,6 +4,9 @@ Il contient ce que l'application demanderait sinon à chaque lancement. Un champ
 dans la page. Le jeton n'y reste jamais : il est chiffré par Windows puis retiré du fichier.
 """
 import configparser
+import os
+import threading
+import time
 
 # (section, clé du fichier, réglage de l'application, explication)
 CHAMPS = (
@@ -33,11 +36,73 @@ class ErreurReglages(Exception):
     pass
 
 
+class Verrou:
+    """Un seul écrivain à la fois, dans cette application comme dans une autre fenêtre. Réutilisable par le même fil."""
+
+    def __init__(self, fichier):
+        self.fichier, self.fil, self.niveau, self.ouvert = fichier, threading.RLock(), 0, None  # fichier() : chemin, ou None
+
+    def __enter__(self):
+        self.fil.acquire()
+        self.niveau += 1
+        chemin = self.fichier() if self.niveau == 1 else None
+        if chemin:
+            try:
+                chemin.parent.mkdir(parents=True, exist_ok=True)
+                self.ouvert = open(chemin, "a+b")
+                self._systeme(True)
+            except OSError:
+                pass  # profil en lecture seule, ou autre fenêtre bloquée : mieux vaut continuer que s'arrêter
+
+    def __exit__(self, *_):
+        self.niveau -= 1
+        if not self.niveau and self.ouvert:
+            try:
+                self._systeme(False)
+            except OSError:
+                pass
+            self.ouvert.close()
+            self.ouvert = None
+        self.fil.release()
+
+    def _systeme(self, prendre):
+        if os.name == "nt":
+            import msvcrt
+            self.ouvert.seek(0)
+            msvcrt.locking(self.ouvert.fileno(), msvcrt.LK_LOCK if prendre else msvcrt.LK_UNLCK, 1)  # attend 10 s au plus
+        else:
+            import fcntl
+            fcntl.flock(self.ouvert, fcntl.LOCK_EX if prendre else fcntl.LOCK_UN)
+
+
+def remplacer(chemin, texte, codage="utf-8"):
+    """Écrit le fichier d'un seul coup : une lecture simultanée ou un arrêt brutal ne voit jamais un fichier à moitié écrit."""
+    tmp = chemin.with_name(f"{chemin.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(texte, codage)
+        for essai in range(20):
+            try:
+                return os.replace(tmp, chemin)
+            except PermissionError:  # Windows : fichier ouvert un instant par un autre programme
+                if essai == 19:
+                    raise
+                time.sleep(0.05)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 def lire(chemin):
     """{réglage: texte}, avec le jeton éventuel sous la clé None. Le fichier doit exister."""
     ini = configparser.ConfigParser(interpolation=None, delimiters=("=",), comment_prefixes=("#", ";"), strict=False)
     try:
-        ini.read_string(chemin.read_text("utf-8-sig"))
+        texte = chemin.read_text("utf-8-sig")
+        if not texte.strip():  # enregistrement en cours dans l'éditeur, ou contenu effacé par erreur : ne rien oublier pour autant
+            raise ErreurReglages(f"Le fichier de réglages {chemin} est vide : vos réglages précédents restent utilisés. "
+                                 "Supprimez-le pour que l'application le recrée.")
+        ini.read_string(texte)
     except (configparser.Error, UnicodeDecodeError) as e:
         ligne = getattr(e, "lineno", None) or next((n for n, _ in getattr(e, "errors", [])), None)
         raise ErreurReglages(f"Le fichier de réglages {chemin} est illisible" + (f" (ligne {ligne})" if ligne else "")
@@ -57,4 +122,4 @@ def ecrire(chemin, valeurs):
         v = "; ".join(v) if isinstance(v, list) else str(v)
         lignes.append(f"{cle} = {' '.join(v.split())}".rstrip())
         lignes.append("")
-    chemin.write_text("\n".join(lignes), "utf-8-sig")
+    remplacer(chemin, "\n".join(lignes), "utf-8-sig")

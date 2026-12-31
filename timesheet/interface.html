@@ -96,6 +96,7 @@ h3{font-size:1rem;margin:18px 0 4px}code{font-size:.88em;overflow-wrap:anywhere}
 <nav role="tablist" aria-label="Écrans"><button type="button" role="tab" id="t-semaine" aria-controls="vue-semaine">Ma semaine</button><button type="button" role="tab" id="t-rapport" aria-controls="vue-rapport" hidden>Rapport du mois</button><button type="button" role="tab" id="t-reglages" aria-controls="vue-reglages">Réglages<span class="point" id="point" hidden></span></button></nav>
 <span id="version"></span></div></header>
 <main>
+<p class="msg alerte" id="bandeau-info" role="status" hidden></p>
 <p class="msg alerte" id="bandeau-demo" hidden>Démonstration : Jira et données fictifs. Les champs sont préremplis.</p>
 
 <div id="vue-semaine" role="tabpanel" aria-labelledby="t-semaine" hidden>
@@ -232,7 +233,8 @@ async function api(action, corps, entetes = {}) {
   try {
     rep = await fetch('/api/' + action, {method: 'POST', headers: {'X-Cle': CLE, ...entetes}, body: brut ? corps : JSON.stringify(corps || {})});
   } catch { throw new Error('L’application ne répond plus. Relancez-la puis rechargez la page.'); }
-  const json = await rep.json();
+  let json;
+  try { json = await rep.json(); } catch { throw new Error('La réponse de l’application a été interrompue. Réessayez.'); }
   if (!rep.ok) throw new Error(json.erreur);
   return json;
 }
@@ -923,6 +925,7 @@ api('initial').then(async c => {
     $('jeton').value = c.demo.jeton; $('projet').value = c.demo.projet; $('mois').value = c.demo.mois; $('annee').value = c.demo.annee; $('chemin').value = c.demo.conges;
   }
   if (c.reglages) { $('zone-reglages').hidden = false; $('chemin-reglages').textContent = c.reglages; }
+  if (c.information) { $('bandeau-info').textContent = c.information; $('bandeau-info').hidden = false; }
   if (c.alerte_reglages) message('m-reglages', c.alerte_reglages, 'alerte');
   if (c.sans_conges) { document.querySelector('[name=conges][value=non]').checked = true; $('avec').hidden = true; $('sans').hidden = false; }
   if (c.url && c.jeton_memorise) replier('jira', c.url);

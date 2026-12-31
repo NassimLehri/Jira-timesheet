@@ -182,6 +182,7 @@ def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulemen
     d, f = debut(lundi), min(arret, debut(lundi + timedelta(7)))
     retenus, incertains = selectionner(tickets, f, garder)
     lignes, noms = {}, {}
+    seul = min(seulement) if seulement else ""  # plusieurs identifiants, mais une seule personne
     for t in retenus:
         ouvert = _croiser(t.ouvert(), d, f)
         if not ouvert:
@@ -192,17 +193,24 @@ def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulemen
                 continue
             morceaux = _croiser(ouvert, s.debut, fin)
             if morceaux:
-                noms[s.id] = s.nom or noms.get(s.id) or s.id
-                lignes.setdefault((s.id, t.cle), Ligne("", t)).intervalles += morceaux
+                ident = seul or s.id
+                noms[ident] = s.nom or noms.get(ident) or s.id
+                lignes.setdefault((ident, t.cle), Ligne("", t)).intervalles += morceaux
     jours_ouvres = [j for j in (lundi + timedelta(i) for i in range(5)) if ouvre(j) and debut(j) < f]
     etats, notes_conges = {}, []
     if presences:
         for i in sorted({i for i, _ in lignes}, key=lambda i: normaliser(noms[i])):
             etats[i], n = presences.etats(noms[i], jours_ouvres)
             notes_conges += n
+    # Deux comptes de même nom restent distincts ; le fichier de congés, lui, ne permet pas de les distinguer.
+    communs = [normaliser(n) for n in noms.values()]
+    affiches = {i: n if communs.count(normaliser(n)) == 1 else f"{n} ({i})" for i, n in noms.items()}
+    if presences:
+        notes_conges += [f"{n} : plusieurs comptes Jira portent ce nom, mêmes absences appliquées à chacun"
+                         for n in sorted({noms[i] for i in noms if affiches[i] != noms[i]})]
     res, sans_temps = [], []
     for (ident, _), l in lignes.items():
-        l.personne = noms[ident]
+        l.personne = affiches[ident]
         l.mini, l.maxi = temps_ouvre(l.intervalles, etats.get(ident))
         if l.maxi <= 0:
             sans_temps.append(f"{l.ticket.cle} ({l.personne})")
@@ -223,7 +231,7 @@ def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulemen
         if l.mini != l.maxi:
             l.alertes.append("Demi-journée d'absence dont la moitié n'est pas précisée")
         res.append(l)
-    absences = {noms[i]: e for i, e in etats.items() if e}
+    absences = {affiches[i]: e for i, e in etats.items() if e}
     notes = {
         "candidats": len(retenus),
         "conges": notes_conges,

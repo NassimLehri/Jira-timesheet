@@ -6,10 +6,12 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import threading
+import traceback
 import urllib.parse
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
@@ -25,14 +27,15 @@ from timesheet.calendrier import debut, instant_long, lundis_du_mois, maintenant
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode, prefixe_onglet
 from timesheet.jira import ErreurJira, Jira
 
-VERSION = "29"
+VERSION = "30"
 ICI = Path(__file__).resolve().parent
 # Hors du dossier de l'application : une mise à jour ne doit pas effacer les réglages.
 CONFIG = (Path(os.environ.get("APPDATA") or Path.home() / ".config")) / "timesheet-jira" / "config.json"
 ANCIENNE_CONFIG = ICI / "config.json"
 DEPART = ICI / "reglages.ini"  # facultatif, livré avec l'application : intégré au premier lancement, puis supprimé
+DEPLACE = "Rapports copiés ailleurs - à lire.txt"  # laissé dans un ancien dossier de rapports
 REGLAGES = "reglages.ini"  # à côté de CONFIG, modifiable à la main
-VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(ICI / "Rapports"), "projet": "", "mois": "", "annee": "",
+VIDE = {"url": "", "utilisateur": "", "jeton": "", "racine": str(sharepoint.dossier_documents() / "Timesheet Jira" / "Rapports"), "projet": "", "mois": "", "annee": "",
         "portee": "moi", "exclusions": "", "lien_conges": "", "dossier_conges": "", "correspondances": {}, "equipes": {}, "identifiants": {}, "structure": {},
         # Dernière lecture réussie du classeur, refaite au lancement suivant.
         "lecture_conges": "", "chemin_conges": "", "sans_conges": False, "onglets": [], "prefixe_onglets": "", "onglets_fixes": [], "colonne_nom": "", "ligne_nom": "", "legende": {},
@@ -65,27 +68,70 @@ class Application:
         self.travail = {"etat": "repos"}
         self.verrou = threading.Lock()
         self.config = dict(VIDE)
+        self.verrou_config = reglages.Verrou(lambda: None if self.demo else CONFIG.with_name("verrou"))  # la page envoie plusieurs demandes à la fois
+        self.date_config, self.alerte_memoire, self.info_rapports = None, "", ""
         self.date_reglages, self.alerte_reglages = None, ""
         self.info_reglages = ""
         if demo:
             self.config.update(url=demo["url"], racine=str(ICI / "demo-rapports"))
         else:
-            fichier = CONFIG if CONFIG.exists() else ANCIENNE_CONFIG
-            try:
-                lu = json.loads(fichier.read_text("utf-8"))
-                self.config.update({k: lu[k] for k, v in VIDE.items() if isinstance(lu.get(k), type(v))})
-            except (ValueError, OSError, AttributeError):
-                pass
+            if CONFIG.exists():
+                self._relire_config()
+            elif ANCIENNE_CONFIG.exists():
+                self._relire_config(ANCIENNE_CONFIG)
             self.config["prefixe_onglets"] = self.config["prefixe_onglets"] or self._prefixe(self.config["onglets"])
             self._relire_reglages()
 
     def _retenir(self, **valeurs):
         """Mémorise les réglages dans le profil de la personne. Le jeton n'y est écrit que chiffré par Windows."""
-        if not self.demo:
-            self._relire_reglages()
-        self.config.update(valeurs)
-        if not self.demo:
-            self._ecrire()
+        with self.verrou_config:
+            if not self.demo:
+                self._relire_reglages()
+            self.config.update(valeurs)
+            if not self.demo:
+                self._ecrire()
+
+    def _completer(self, cle, ajouts):
+        """Ajoute des entrées à un réglage qui est un dictionnaire, sans perdre celles qu'une autre demande vient d'y mettre."""
+        with self.verrou_config:
+            if not self.demo:
+                self._relire_reglages()
+            if not ajouts.items() <= self.config[cle].items():
+                self._retenir(**{cle: {**self.config[cle], **ajouts}})
+            return self.config[cle]
+
+    @staticmethod
+    def _date(fichier):
+        try:
+            s = fichier.stat()
+            return s.st_mtime_ns, s.st_size, s.st_ino
+        except OSError:
+            return None
+
+    def _relire_config(self, fichier=None):
+        """Reprend config.json s'il a changé depuis la dernière fois : une autre fenêtre de l'application a pu l'écrire."""
+        fichier = fichier or CONFIG
+        date = self._date(fichier)
+        if date is None or date == self.date_config:
+            return
+        try:
+            lu = json.loads(fichier.read_text("utf-8"))
+            if not isinstance(lu, dict):
+                raise ValueError
+        except OSError:
+            self.alerte_memoire = f"La mémoire de l'application n'a pas pu être lue ({fichier}). Fermez l'application puis relancez-la."
+            return
+        except ValueError:
+            garde = fichier.with_name("config-illisible.json")
+            try:
+                os.replace(fichier, garde)
+            except OSError:
+                garde = fichier
+            self.alerte_memoire = ("La mémoire de l'application était abîmée : le jeton et une partie des réglages sont à saisir de nouveau. "
+                                   f"L'ancien fichier est gardé : {garde}")
+            return
+        self.config.update({k: lu[k] for k, v in VIDE.items() if isinstance(lu.get(k), type(v))})
+        self.date_config = date
 
     def _ecrire(self):
         CONFIG.parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +144,8 @@ class Application:
             interne = {k: v for k, v in self.config.items() if k not in DANS_REGLAGES}
             if self.config["prefixe_onglets"] or self.config["onglets_fixes"]:
                 del interne["onglets"]  # les onglets se déduisent alors de reglages.ini
-        CONFIG.write_text(json.dumps(interne, ensure_ascii=False, indent=2), "utf-8")
+        reglages.remplacer(CONFIG, json.dumps(interne, ensure_ascii=False, indent=2))
+        self.date_config = self._date(CONFIG)
 
     @staticmethod
     def _empreintes(config):
@@ -107,7 +154,12 @@ class Application:
         return {"jira": empreinte("url", "utilisateur"), "lien": empreinte("lien_conges"), "chemin": empreinte("chemin_conges")}
 
     def _relire_reglages(self):
-        """Reprend reglages.ini s'il a été modifié à la main ; le crée s'il manque."""
+        """Reprend les réglages modifiés à la main ou par une autre fenêtre ; crée reglages.ini s'il manque."""
+        with self.verrou_config:
+            self._relire_config()
+            self._relire_ini()
+
+    def _relire_ini(self):
         ini = CONFIG.with_name(REGLAGES)
         try:
             date = ini.stat().st_mtime_ns
@@ -200,6 +252,49 @@ class Application:
         if ignores:
             self.info_reglages = f"Vos réglages ont été gardés ; valeurs livrées non reprises : {', '.join(ignores)}."
 
+    def _ranger_rapports(self):
+        """Des rapports rangés dans le dossier de l'application disparaîtraient avec lui à la mise à jour suivante : ils sont copiés
+        dans le dossier habituel. Rien n'est effacé ni remplacé."""
+        nouveau, racine = Path(VIDE["racine"]), ICI / self.config["racine"]  # un chemin absolu reste tel quel
+
+        def application(p):
+            return p == ICI or (p / "app.py").is_file() and (p / "timesheet" / "service.py").is_file()
+        dedans = any(application(p) for p in (racine, *racine.parents))
+        if application(nouveau) or not dedans and racine != nouveau:
+            return  # dossier choisi par la personne
+        ancien = racine if dedans else ICI / "Rapports"  # remis en place après une mise à jour, par exemple
+        copies, differents = 0, []
+        try:
+            if ancien.is_dir() and not (ancien / DEPLACE).exists():
+                base = ancien / "Timesheet" if application(ancien) else ancien
+                for f in sorted(x for x in base.rglob("*") if x.is_file()):
+                    cible = nouveau / f.relative_to(ancien)
+                    if cible.exists():
+                        if cible.read_bytes() != f.read_bytes():
+                            differents.append(str(f.relative_to(ancien)))
+                        continue
+                    cible.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = cible.with_name(cible.name + ".tmp")
+                    shutil.copy2(f, tmp)
+                    os.replace(tmp, cible)
+                    copies += 1
+                if copies or differents:
+                    if ancien != ICI:
+                        (ancien / DEPLACE).write_text(
+                            f"Les rapports de ce dossier ont été copiés dans :\n{nouveau}\n\nL'application n'utilise plus ce dossier-ci.\n"
+                            + ("\nFichiers non copiés, car une version différente existait déjà là-bas :\n" + "\n".join(differents) + "\n" if differents else ""), "utf-8-sig")
+            if dedans:
+                self._retenir(racine=str(nouveau))
+        except OSError as e:
+            self.info_rapports = (f"Vos rapports sont encore dans le dossier de l'application ({ancien}) : la copie vers {nouveau} a échoué ({e}). "
+                                  "Gardez-les de côté avant toute mise à jour.")
+            return
+        if copies or differents:
+            self.info_rapports = f"Vos rapports sont maintenant dans {nouveau}, à l'abri des mises à jour : {copies} fichier(s) copié(s) depuis {ancien}."
+            if differents:
+                self.info_rapports += (f" {len(differents)} fichier(s) différent(s) y existai(en)t déjà et n'ont pas été remplacés, à comparer : "
+                                       + ", ".join(differents[:5]) + ("…" if len(differents) > 5 else "") + ".")
+
     @staticmethod
     def _chemin_reglages():
         # Le Python du Microsoft Store redirige AppData : realpath donne l'emplacement visible par le Bloc-notes.
@@ -225,12 +320,17 @@ class Application:
             return []
 
     def initial(self, _):
+        with self.verrou_config:
+            return self._initial()
+
+    def _initial(self):
         if not self.demo:
             self._relire_reglages()
             self._integrer_depart()
+            self._ranger_rapports()
         visible = {k: v for k, v in self.config.items() if k != "jeton"}
         return {**visible, "version": VERSION, "reglages": "" if self.demo else self._chemin_reglages(),
-                "alerte_reglages": " ".join(filter(None, [self.alerte_reglages, self.info_reglages])), "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
+                "alerte_reglages": " ".join(filter(None, [self.alerte_reglages, self.info_reglages])), "information": " ".join(filter(None, [self.alerte_memoire, self.info_rapports])), "jeton_memorise": bool(self.config["jeton"]), "peut_memoriser": coffre.disponible() and not self.demo,
                 "projets": self._projets(self.config["racine"]), "demo": self.demo,
                 "excel": sharepoint.excel_possible()}
 
@@ -255,18 +355,21 @@ class Application:
             except OSError:
                 alerte = "Windows n'a pas pu protéger le jeton : il n'est pas mémorisé."
         ident = min(compte["ids"])
-        meme = (client.url, ident) == (self.config["url"], self.config["compte"])
-        self._retenir(url=client.url, utilisateur=utilisateur, jeton=coffre_ok, compte=ident,
-                      droits=self.config["droits"] if meme else {}, equipes=self.config["equipes"] if meme else {},
-                      identifiants=self.config["identifiants"] if meme else {}, structure=self.config["structure"] if meme else {})
+        with self.verrou_config:
+            if not self.demo:
+                self._relire_reglages()
+            meme = (client.url, ident) == (self.config["url"], self.config["compte"])
+            self._retenir(url=client.url, utilisateur=utilisateur, jeton=coffre_ok, compte=ident,
+                          **({} if meme else {"droits": {}, "equipes": {}, "identifiants": {}, "structure": {}}))
+        self.alerte_memoire = ""
         return {"nom": compte["nom"], "memorise": bool(coffre_ok), "alerte": alerte}
 
     def oublier(self, _):
         self.jira, self.assignes = None, (None, {})
-        self.alerte_reglages = ""
-        self._retenir(**VIDE)
-        self.alerte_reglages = ""
-        self._ecrire() if not self.demo else None
+        with self.verrou_config:
+            self._retenir(**VIDE)
+            self.alerte_reglages = self.alerte_memoire = ""
+            self._ecrire() if not self.demo else None
         return {}
 
     def classeur_chemin(self, q):
@@ -345,7 +448,7 @@ class Application:
         if date and not forcer and timedelta(0) <= maintenant() - date < VALIDITE_DROITS:
             return connu["admin"]
         admin = self.jira.administre(projet)
-        self._retenir(droits={**self.config["droits"], projet: {"admin": admin, "verifie": maintenant().isoformat()}})
+        self._completer("droits", {projet: {"admin": admin, "verifie": maintenant().isoformat()}})
         return admin
 
     def _exiger_admin(self, projet, quoi="« Toute l'équipe » est réservé"):
@@ -407,7 +510,7 @@ class Application:
         equipe = q.get("portee") == "equipe"
         racine = Path(q["racine"].strip().strip('"')).expanduser()
         if not racine.is_absolute():
-            racine = ICI / racine
+            racine = Path(VIDE["racine"]).parent / racine
         d = service.Demande(q["projet"], int(q["annee"]), int(q["mois"]), racine,
                             q.get("exclusions", "") if equipe else "", compte=None if equipe else self.compte,
                             corrections=q.get("corrections") or {})
@@ -482,7 +585,7 @@ class Application:
                 return l
         login = self.config["identifiants"].get(qui, "")
         if qui and not login and (login := client.login(qui)):  # plus aucun ticket à son nom : identifiant demandé une seule fois
-            self._retenir(identifiants={**self.config["identifiants"], qui: login})
+            self._completer("identifiants", {qui: login})
         # Sans identifiant utilisable dans une recherche, tout le projet est lu.
         jql = "currentUser()" if not qui else json.dumps(login, ensure_ascii=False) if login else None
         bruts, complet = semaine.lire(client, projet, champs, seuil, jql)
@@ -526,11 +629,13 @@ class Application:
 
     def _retenir_equipe(self, projet, personnes):
         """Complète la liste mémorisée pour ce projet et la renvoie : {identifiant: nom}."""
-        connues = self.config["equipes"].get(projet) or {}
-        toutes = {**connues, **personnes}
-        if toutes != connues:
-            self._retenir(equipes={**self.config["equipes"], projet: toutes})
-        return toutes
+        with self.verrou_config:
+            if not self.demo:
+                self._relire_reglages()
+            toutes = {**(self.config["equipes"].get(projet) or {}), **personnes}
+            if toutes:
+                self._completer("equipes", {projet: toutes})
+            return toutes
 
     def equipe(self, q):
         """Personnes dont un administrateur du projet peut voir la semaine, avec leur situation dans le rapport d'équipe."""
@@ -554,8 +659,7 @@ class Application:
             self._retenir_equipe(projet, {i: a.get("displayName") or i for a in qui if (i := a.get("key") or a.get("name"))
                                           and i not in self.compte["ids"]})
             logins = {a["key"]: a["name"] for a in qui if a.get("key") and a.get("name")}
-            if not logins.items() <= self.config["identifiants"].items():
-                self._retenir(identifiants={**self.config["identifiants"], **logins})
+            self._completer("identifiants", logins)
             if not souci:
                 try:
                     anciens = semaine.anciens(reattribues.result(), debut(lundi), self.config["identifiants"])
@@ -612,7 +716,6 @@ class Application:
         except ERREURS as e:
             self.travail = {"etat": "erreur", "message": str(e)}
         except Exception as e:  # le fil ne doit pas mourir en silence
-            import traceback
             traceback.print_exc()
             self.travail = {"etat": "erreur", "message": f"Erreur inattendue ({type(e).__name__}: {e}). Aucun détail secret n'est "
                             "journalisé ; voir la fenêtre de lancement."}
@@ -650,6 +753,12 @@ class Requete(BaseHTTPRequestHandler):
         self._json(403, {"erreur": "Hôte refusé."})
         return False
 
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            pass  # page fermée ou rechargée avant la réponse
+
     def do_GET(self):
         if not self._hote_valide():
             return
@@ -660,33 +769,41 @@ class Requete(BaseHTTPRequestHandler):
                                  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
         f = self.app.fichiers.get(chemin.removeprefix("/rapport/"))
         if chemin.startswith("/rapport/") and f and f.exists():
+            try:
+                contenu = f.read_bytes()
+            except OSError as e:
+                return self._json(500, {"erreur": f"Le rapport n'a pas pu être lu : {e}"})
             type_ = "text/html" if f.suffix == ".html" else "text/plain"
             # Origine isolée : un rapport ne peut pas appeler l'application.
-            return self._envoyer(200, f.read_bytes(), type_ + "; charset=utf-8", Content_Security_Policy=
+            return self._envoyer(200, contenu, type_ + "; charset=utf-8", Content_Security_Policy=
                                  "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals")
         self._json(404, {"erreur": "Page introuvable."})
 
     def do_POST(self):
         if not self._hote_valide():
             return
-        if not secrets.compare_digest(self.headers.get("X-Cle", ""), self.app.cle):
+        if not secrets.compare_digest(self.headers.get("X-Cle", "").encode(), self.app.cle.encode()):
             return self._json(403, {"erreur": "Session expirée : rechargez la page."})
+        taille = int(self.headers.get("Content-Length", 0))
+        if taille > TAILLE_MAX:
+            self.close_connection = True
+            return self._json(413, {"erreur": "Fichier trop volumineux (60 Mo maximum)."})
+        self._json(*self._executer(self.path.removeprefix("/api/"), self.rfile.read(taille)))
+
+    def _executer(self, action, corps):
+        """(code, réponse). Toute erreur, même imprévue, est expliquée à la page."""
         try:
-            taille = int(self.headers.get("Content-Length", 0))
-            if taille > TAILLE_MAX:
-                self.close_connection = True
-                return self._json(413, {"erreur": "Fichier trop volumineux (60 Mo maximum)."})
-            corps, action = self.rfile.read(taille), self.path.removeprefix("/api/")
             if action == "classeur":
-                nom = urllib.parse.unquote(self.headers.get("X-Nom", "classeur"))
-                return self._json(200, self.app.classeur_envoye(corps, nom))
+                return 200, self.app.classeur_envoye(corps, urllib.parse.unquote(self.headers.get("X-Nom", "classeur")))
             if action not in ROUTES:
-                return self._json(404, {"erreur": "Action inconnue."})
-            self._json(200, getattr(self.app, action)(json.loads(corps or b"{}")))
-        except KeyError as e:
-            self._json(400, {"erreur": f"Paramètre manquant : {e}"})
+                return 404, {"erreur": "Action inconnue."}
+            return 200, getattr(self.app, action)(json.loads(corps or b"{}"))
         except ERREURS as e:
-            self._json(400, {"erreur": str(e)})
+            return 400, {"erreur": str(e)}
+        except Exception as e:
+            traceback.print_exc()
+            return 500, {"erreur": f"Erreur imprévue dans l'application ({type(e).__name__}). Vous pouvez réessayer. Si elle revient, "
+                         "le détail est affiché dans la fenêtre noire de lancement."}
 
 
 class Serveur(ThreadingHTTPServer):

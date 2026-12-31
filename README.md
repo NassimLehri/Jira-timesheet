@@ -39,6 +39,8 @@ L'onglet « Rapport du mois » n'est affiché qu'aux administrateurs du projet d
 
 1. **Connexion** : adresse de Jira et jeton d'accès personnel (Jira, votre profil, « Jetons d'accès personnels »).
 2. **Projet**, puis onglet « Rapport du mois » pour la période : pour compléter des rapports existants, indiquez le dossier `Rapports` qui les contient déjà.
+   Par défaut, les rapports sont dans `Documents\Timesheet Jira\Rapports`. Ceux d'une version antérieure, rangés dans le dossier de l'application, y sont
+   copiés au lancement ; rien n'est effacé ni remplacé, et un fichier texte laissé dans l'ancien dossier l'indique.
    Par défaut, seuls les tickets du compte Jira connecté sont inclus ; « Toute l'équipe » les inclut tous.
    L'administrateur est le compte ayant la permission « Administrer les projets » sur ce projet dans Jira.
    Votre profil (administrateur ou non) est affiché et conservé pour chaque projet, avec la date de vérification. Le choix est mémorisé.
@@ -80,6 +82,7 @@ d'Excel, puis la racine de la bibliothèque. En cas d'échec, elle passe seule p
 | Archivage | Une semaine est archivée s'il ne lui restait aucun temps ouvré à son arrêt ; sinon elle est provisoire et sera actualisée |
 | Correction | Une semaine archivée n'est recalculée que si vous la cochez ; le rapport le mentionne, avec un motif facultatif |
 | Demi-journée | Moitiés 09:00–13:00 et 13:00–17:00. Si la moitié absente change le résultat, une fourchette est affichée |
+| Homonymes | Deux comptes Jira de même nom restent séparés, avec leur identifiant ; les absences de ce nom sont appliquées aux deux, avec un avertissement |
 | Doute | Code inconnu, case vide, personne absente de la grille, historique incohérent : signalé, jamais deviné |
 
 Avant d'écrire, l'application relit le rapport, le compare aux données calculées et vérifie que les archives sont identiques. En cas d'écart, rien n'est

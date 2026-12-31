@@ -3,7 +3,10 @@ import json
 import re
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from html import unescape
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -565,6 +568,126 @@ class Bout_en_bout(unittest.TestCase):
                 with self.assertRaisesRegex(service.ErreurRapport, "ne correspond pas"):
                     self.generer(DT(2026, 12, 14, 8))
         self.assertFalse(self.d.dossier.exists())
+
+    def profil(self, **valeurs):
+        """Application isolée, avec son profil et son dossier de rapports par défaut dans le dossier du test."""
+        for nom, v in {"CONFIG": self.racine / "profil" / "config.json", "ANCIENNE_CONFIG": self.racine / "rien",
+                       "DEPART": self.racine / "rien.ini", "VIDE": {**app.VIDE, "racine": str(self.racine / "Documents" / "Rapports")}, **valeurs}.items():
+            m = mock.patch.object(app, nom, v)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_memoire_simultanee(self):
+        self.profil()
+        a = app.Application()
+        a._retenir(url="https://jira.exemple.fr", projet="DEMO", jeton="CHIFFRE", exclusions="x")
+        b, echecs = app.Application(), []  # une autre fenêtre
+
+        def ecrire(x, i):
+            try:
+                for n in range(5):
+                    x._completer("droits", {f"P{i}{n}": {"admin": True}})
+                    x._retenir_equipe("DEMO", {f"{i}{n}": "Nom"})
+            except Exception as e:
+                echecs.append(repr(e))
+        fils = [threading.Thread(target=ecrire, args=(a, i)) for i in range(6)]
+        for f in fils:
+            f.start()
+        for f in fils:
+            f.join()
+        lu = app.Application().config
+        self.assertEqual((echecs, lu["jeton"], lu["url"], lu["exclusions"], len(lu["droits"]), len(lu["equipes"]["DEMO"])),
+                         ([], "CHIFFRE", "https://jira.exemple.fr", "x", 30, 30))
+        # Une fenêtre ouverte avant ces changements ne les efface pas en enregistrant les siens.
+        a._retenir(exclusions="saisi ailleurs", jeton="NOUVEAU", url="https://jira2.exemple.fr")
+        b._retenir(mois="12")
+        lu = app.Application().config
+        self.assertEqual((lu["exclusions"], lu["jeton"], lu["url"], lu["mois"], len(lu["droits"])), ("saisi ailleurs", "NOUVEAU", "https://jira2.exemple.fr", "12", 30))
+        self.assertEqual(sorted(f.name for f in app.CONFIG.parent.iterdir()), ["config.json", "reglages.ini", "verrou"])
+
+    def test_memoire_abimee(self):
+        self.profil()
+        app.Application()._retenir(url="https://jira.exemple.fr", projet="DEMO", jeton="CHIFFRE")
+        ini, abime = app.CONFIG.with_name("reglages.ini"), app.CONFIG.read_text("utf-8")[:40]
+        a = app.Application()
+        ini.write_text("", "utf-8")  # éditeur en train d'enregistrer
+        a._retenir(mois="11")
+        self.assertEqual((a.config["jeton"], a.config["url"]), ("CHIFFRE", "https://jira.exemple.fr"))
+        self.assertIn("est vide", a.initial({})["alerte_reglages"])
+        ini.unlink()
+        self.assertEqual(a.initial({})["alerte_reglages"], "")
+        self.assertEqual(app.Application().config["jeton"], "CHIFFRE")
+        app.CONFIG.write_text(abime, "utf-8")
+        b = app.Application()
+        self.assertIn("abîmée", b.initial({})["information"])
+        self.assertEqual(app.CONFIG.with_name("config-illisible.json").read_text("utf-8"), abime)
+        self.assertEqual((b.config["url"], app.Application().initial({})["information"]), ("https://jira.exemple.fr", ""))
+
+    def test_rapports_hors_application(self):
+        ici = self.racine / "appli"
+        (ici / "timesheet").mkdir(parents=True)
+        (ici / "timesheet" / "interface.html").write_text("page", "utf-8")
+        self.profil(ICI=ici)
+        nouveau, ancien = Path(app.VIDE["racine"]), ici / "Rapports"
+
+        def poser(dossier, nom, texte):
+            f = dossier / "Timesheet" / "DEMO" / nom
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(texte, "utf-8")
+            return f
+        a = app.Application()
+        self.assertEqual((a.initial({})["racine"], a.initial({})["information"], nouveau.exists()), (str(nouveau), "", False))
+        f = poser(ancien, "nov.html", "novembre")
+        a._retenir(racine=str(ancien))
+        i = a.initial({})
+        self.assertEqual(i["racine"], str(nouveau))
+        self.assertIn("1 fichier(s)", i["information"])
+        self.assertEqual((nouveau / "Timesheet/DEMO/nov.html").read_text("utf-8"), f.read_text("utf-8"))
+        # Dossier remis dans l'application après une mise à jour : complété, sans rien remplacer, et une seule fois.
+        (ancien / app.DEPLACE).unlink()
+        poser(ancien, "dec.html", "décembre")
+        poser(nouveau, "nov.html", "novembre, plus récent")
+        i = app.Application().initial({})
+        self.assertIn("1 fichier(s) copié(s)", i["information"])
+        self.assertIn("nov.html", i["information"])
+        self.assertEqual((nouveau / "Timesheet/DEMO/nov.html").read_text("utf-8"), "novembre, plus récent")
+        self.assertEqual(app.Application().initial({})["information"], "")
+        # Copie impossible : l'ancien dossier reste utilisé.
+        (ancien / app.DEPLACE).unlink()
+        poser(ancien, "oct.html", "octobre")
+        a._retenir(racine=str(ancien))
+        with mock.patch.object(app.shutil, "copy2", side_effect=OSError("disque plein")):
+            i = app.Application().initial({})
+        self.assertEqual(i["racine"], str(ancien))
+        self.assertIn("disque plein", i["information"])
+        # Dossier choisi par la personne : jamais touché.
+        choisi = self.racine / "choisi"
+        poser(choisi, "nov.html", "x")
+        a._retenir(racine=str(choisi))
+        i = app.Application().initial({})
+        self.assertEqual((i["racine"], i["information"]), (str(choisi), ""))
+        self.assertEqual([x.name for x in choisi.iterdir()], ["Timesheet"])
+
+    def test_homonymes(self):
+        noms = mock.patch.dict(demo.PERSONNES, {"b2": "Bruno PETIT"})
+        noms.start()
+        self.addCleanup(noms.stop)
+        self.serveur.RequestHandlerClass.tickets = [demo.ticket("DEMO-1", "x", DT(2026, 12, 7, 9), [(DT(2026, 12, 8, 9), "assignee", "b2")], qui="b")]
+        self.generer(DT(2026, 12, 14, 8))
+        self.assertEqual(self.lignes(), {("Bruno PETIT (b)", "DEMO-1"): "8 h", ("Bruno PETIT (b2)", "DEMO-1"): "28 h"})  # jeudi à moitié absent
+        self.assertIn("plusieurs comptes Jira portent ce nom", unescape(self.d.html.read_text("utf-8")))
+
+    def test_erreur_imprevue(self):
+        serveur, a = app.creer_serveur(0, {"url": self.jira.url})
+        threading.Thread(target=serveur.serve_forever, daemon=True).start()
+        self.addCleanup(serveur.server_close)
+        self.addCleanup(serveur.shutdown)
+        r = urllib.request.Request(f"http://127.0.0.1:{serveur.server_address[1]}/api/semaine", b'{"projet": null}', {"X-Cle": a.cle})
+        with mock.patch.object(app.traceback, "print_exc") as trace, self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(r)
+        self.assertEqual(e.exception.code, 500)
+        self.assertIn("Erreur imprévue", json.loads(e.exception.read())["erreur"])
+        trace.assert_called_once()
 
     def test_sans_conges(self):
         with self.assertRaises(service.ErreurRapport):
