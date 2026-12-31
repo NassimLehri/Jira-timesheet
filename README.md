@@ -76,8 +76,8 @@ d'Excel, puis la racine de la bibliothèque. En cas d'échec, elle passe seule p
 |---|---|
 | Temps | Lundi à vendredi, 09:00 à 17:00, heure de Paris, hors jours fériés |
 | Attribution | Reconstituée depuis l'historique, de la création à la résolution, réouvertures comprises |
-| Fin de vie | Résolution renseignée, ou statut de la catégorie « Terminé » de Jira, sauf Approuvé (ou nommé Done, Fermé, Terminé, Closed ou Canceled) |
-| Sélection | En cours pendant la semaine (catégorie Jira), ou changé dans les 14 jours précédant son arrêt d'après l'historique ; un commentaire ne compte pas. Exclu si Approuvé ou terminé depuis avant |
+| Fin de vie | Résolution renseignée, ou statut de la catégorie « Terminé » de Jira (ou nommé Approuvé, Done, Fermé, Terminé, Closed ou Canceled) |
+| Sélection | En cours pendant la semaine (catégorie Jira), ou changé dans les 14 jours précédant son arrêt d'après l'historique ; un commentaire ne compte pas. Exclu si terminé depuis avant |
 | Semaine | Appartient au mois de son lundi |
 | Archivage | Une semaine est archivée s'il ne lui restait aucun temps ouvré à son arrêt ; sinon elle est provisoire et sera actualisée |
 | Correction | Une semaine archivée n'est recalculée que si vous la cochez ; le rapport le mentionne, avec un motif facultatif |
@@ -125,4 +125,5 @@ Un rapport Markdown d'une version antérieure y est déplacé.
 - **Certificat non reconnu** : définissez la variable `JIRA_CA` avec le chemin du certificat racine de l'entreprise (`.pem`).
 - **Redirection vers une page de connexion** : vérifiez le VPN et l'adresse exacte de Jira.
 
-Tests : `python -m unittest discover tests`
+Tests : `python -m unittest discover tests`. Ils sont lancés sous Windows et Linux à chaque publication (onglet Actions du dépôt), avec un
+Jira fictif. Excel et SharePoint n'y sont pas disponibles : la lecture réelle du classeur par Excel n'est pas testée.

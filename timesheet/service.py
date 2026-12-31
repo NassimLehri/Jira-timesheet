@@ -98,11 +98,11 @@ def _notes(d, lundi, arret, maintenant, n, exclusions, complet, champs, ancien, 
         res.append(("Périmètre", f"Uniquement les tickets attribués à {d.personne}, compte Jira connecté."))
     seuil = arret - calcul.FENETRE
     res.append(("Sélection Jira", f"Projet {d.projet}, tickets et sous-tâches hors Epic, sans filtre de labels, dont l’historique montre un "
-                f"changement depuis le {instant_long(seuil, True)}, ou en cours pendant la semaine ; exclus s’ils sont Approuvés ou terminés depuis "
+                f"changement depuis le {instant_long(seuil, True)}, ou en cours pendant la semaine ; exclus s’ils sont terminés depuis "
                 f"avant ce seuil. {n['candidats']} tickets candidats."
                 + ("" if complet else " ⚠ Jira a renvoyé moins de tickets qu’annoncé : extraction incomplète.")))
-    res.append(("Règles de calcul", "Depuis la version 31 : un ticket en cours est compté même sans changement depuis 14 jours, et tout statut de "
-                "la catégorie « Terminé » de Jira, sauf Approuvé, met fin au ticket. Les semaines sans cette mention suivent les règles précédentes : "
+    res.append(("Règles de calcul", "Depuis la version 32 : un ticket en cours est compté même sans changement depuis 14 jours, et le statut "
+                "Approuvé, comme tout statut de la catégorie « Terminé » de Jira, met fin au ticket. Les semaines sans cette mention suivent les règles précédentes : "
                 "à comparer avec prudence." + "".join(f" ⚠ {s}." for s in soucis)))
     p = d.presences
     if p:
@@ -177,7 +177,7 @@ def generer(d, client, maintenant, progres=lambda texte: None):
     cats, soucis = semaines.categories(client), []
     if not cats:
         soucis.append("Catégories de statut non fournies par Jira : tickets en cours sans changement récent non comptés, fin de vie "
-                      "reconnue aux seuls noms Done, Fermé, Terminé, Closed et Canceled")
+                      "reconnue aux seuls noms Approuvé, Done, Fermé, Terminé, Closed et Canceled")
     bruts, complet = semaines.lire(
         client, d.projet, champs, seuil, None, progres=lambda n, t: progres(f"Lecture des tickets et historiques : {n} / {t}"),
         manque=lambda: soucis.append("Recherche par catégorie de statut refusée par Jira : des tickets en cours sans changement récent "

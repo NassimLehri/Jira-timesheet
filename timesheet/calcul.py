@@ -6,11 +6,8 @@ from .calendrier import (debut, lire_date_jira, normaliser, ouvre, temps_ouvre, 
 from .jira import historique_tronque, noms_sprints, texte_champ
 
 FENETRE = timedelta(days=14)
-# Exclus de la sélection s'ils y sont depuis avant le seuil des 14 jours.
-APPROUVE = "approuve"
-STATUTS_EXCLUS = {APPROUVE, "done", "ferme", "termine"}
 # Fin de vie du ticket, en plus du champ « résolution » et de la catégorie « Terminé » de Jira (voir termine).
-STATUTS_CLOS = {"done", "ferme", "termine", "closed", "canceled", "cancelled"}
+STATUTS_CLOS = {"approuve", "done", "ferme", "termine", "closed", "canceled", "cancelled"}
 DORMANT = "En cours, mais aucun changement dans l'historique depuis plus de 14 jours"
 TYPES_EPIC = {"epic", "epopee"}
 FIN = datetime.max
@@ -135,9 +132,8 @@ def est_epic(brut):
 
 
 def termine(statut, cats=None):
-    """Statut de fin de vie, par son nom ou sa catégorie « Terminé » dans Jira. Approuvé n'en est jamais un."""
-    nom = normaliser(statut.nom)
-    return nom in STATUTS_CLOS or (cats or {}).get(statut.id) == "done" and nom != APPROUVE
+    """Statut de fin de vie, par son nom ou sa catégorie « Terminé » dans Jira."""
+    return normaliser(statut.nom) in STATUTS_CLOS or (cats or {}).get(statut.id) == "done"
 
 
 def selectionner(tickets, debut_semaine, reference, cats=None):
@@ -151,7 +147,7 @@ def selectionner(tickets, debut_semaine, reference, cats=None):
         if t.cree >= reference:
             continue
         statut = next((s for s in t.statuts if s.debut <= reference < s.fin), None)
-        if statut and statut.debut < seuil and (normaliser(statut.nom) in STATUTS_EXCLUS or termine(statut, cats)):
+        if statut and statut.debut < seuil and termine(statut, cats):
             continue
         if not any(seuil <= e <= reference for e in t.evenements):
             if not any((cats or {}).get(s.id) == "indeterminate" and s.debut < reference and s.fin > debut_semaine for s in t.statuts):

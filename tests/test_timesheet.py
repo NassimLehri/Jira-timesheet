@@ -289,8 +289,9 @@ class Selection(unittest.TestCase):
             self.assertEqual((heures("Résolu", mardi), heures("Résolu", avant)), ([8], []))
             self.assertEqual(heures("Résolu", avant, {}), [40])  # catégories inconnues : noms seulement
             self.assertEqual((heures("Done", mardi, {}), heures("Done", mardi)), ([8], [8]))
-            # Approuvé ne termine pas le ticket, même classé « Terminé » ; il l'exclut s'il date de plus de 14 jours.
-            self.assertEqual(heures("Approuvé", mardi), [40])
+            # Approuvé termine le ticket, quelle que soit sa catégorie dans Jira.
+            for cats in (self.CATS, {}, {**self.CATS, "9": "indeterminate"}):
+                self.assertEqual((heures("Approuvé", mardi, cats), heures("Approuvé", avant, cats)), ([8], []))
             t = self.lire(qui="a", evenements=[(ancien, "status", "Approuvé"), (mardi, "assignee", "b")])
             self.assertEqual(calcul.selectionner([t], DT(2026, 12, 7), DT(2026, 12, 14), self.CATS)[0], [])
 
@@ -489,7 +490,7 @@ class Bout_en_bout(unittest.TestCase):
         self.assertEqual(self.lignes(), {("Alice MARTIN", "DEMO-20"): "32 h"})  # absente le mercredi dans le fichier de congés
         texte = unescape(self.d.html.read_text("utf-8"))
         self.assertIn(calcul.DORMANT, texte)
-        self.assertIn("Depuis la version 31", texte)
+        self.assertIn("Depuis la version 32", texte)
         self.assertNotIn("Recherche par catégorie", texte)
         # Jira qui refuse la recherche ou ne donne pas les catégories : le rapport se fait et le signale.
         vrai = Jira.chercher
