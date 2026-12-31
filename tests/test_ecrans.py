@@ -61,8 +61,8 @@ class Ecrans(unittest.TestCase):
 
     # --- Gestes de la personne
 
-    def ouvrir(self):
-        """Lance l'application et ouvre sa page, comme lancer.bat."""
+    def ouvrir(self, horloge=False):
+        """Lance l'application et ouvre sa page, comme lancer.bat. horloge : le test fait avancer le temps lui-même."""
         serveur, self.app = app.creer_serveur()
         threading.Thread(target=serveur.serve_forever, daemon=True).start()
         self.addCleanup(serveur.server_close)
@@ -72,7 +72,11 @@ class Ecrans(unittest.TestCase):
         contexte.set_default_timeout(15000)
         self.page = p = contexte.new_page()
         self.surveiller(p)
-        p.clock.install(time=MERCREDI)
+        if horloge:
+            p.clock.install(time=MERCREDI)
+        else:  # date fixe seulement : l'horloge de Playwright cacherait les erreurs des minuteries
+            p.add_init_script("const Vraie = Date; Date = class extends Vraie { constructor(...a) { super(...(a.length ? a : [Date.now()])); } "
+                              f"static now() {{ return new Vraie('{MERCREDI.isoformat()}').getTime(); }} }};")
         self.adresse = f"http://127.0.0.1:{serveur.server_address[1]}"
         p.goto(self.adresse + "/")
         expect(p.locator("#version")).to_have_text(f"Version {app.VERSION}.")
@@ -89,9 +93,9 @@ class Ecrans(unittest.TestCase):
         p.fill("#projet", "DEMO")
         p.click("#f-connexion button.principal")
 
-    def pret(self):
+    def pret(self, horloge=False):
         """Application réglée, semaine du 7 décembre affichée (la suivante, en cours, est vide pour Alice)."""
-        p = self.ouvrir()
+        p = self.ouvrir(horloge)
         self.connecter()
         expect(p.locator("#etat-jira")).to_have_text("✓ Fait")
         p.check("[name=conges][value=non]")
@@ -177,7 +181,7 @@ class Ecrans(unittest.TestCase):
         expect(p.locator("#s-apres")).to_be_disabled()
 
     def test_actualisation_et_panne(self):
-        p, demandes, panne = self.pret(), [], []
+        p, demandes, panne = self.pret(horloge=True), [], []
 
         def intercepter(route):
             if '"actualiser":true' in (route.request.post_data or ""):
@@ -275,7 +279,7 @@ class Ecrans(unittest.TestCase):
         """Aucun écran ne déborde en largeur, sur téléphone comme sur ordinateur."""
         p = self.pret()
         p.click("#s-plis")
-        for largeur in (390, 1280):
+        for largeur in (360, 390, 1280):
             p.set_viewport_size({"width": largeur, "height": 800})
             for onglet in ("semaine", "rapport", "reglages"):
                 with self.subTest(largeur=largeur, onglet=onglet):
