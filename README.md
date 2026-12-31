@@ -25,7 +25,7 @@ Les flèches changent de semaine. « Copier ma semaine » copie un résumé en t
 Un administrateur du projet dans Jira y choisit aussi une autre personne de l'équipe ; les autres ne voient que leur
 semaine. La liste contient les personnes ayant des tickets récents dans le projet, celles dont les tickets ont été réattribués depuis et celles déjà vues,
 mémorisées sur le poste de l'administrateur : elle reste disponible si Jira ne répond pas.
-Un ticket en cours y figure même s'il n'a pas été modifié depuis plus de 14 jours, contrairement au rapport ; son détail le signale.
+Les règles sont celles du rapport. Un ticket en cours y figure même sans changement depuis plus de 14 jours ; son détail le signale.
 Rien n'est écrit : cet écran ne crée ni ne modifie aucun rapport. Il décrit l'état des tickets dans Jira, pas les heures travaillées.
 L'écran se relit seul quand on y revient, après la génération d'un rapport, puis toutes les cinq minutes tant qu'il est visible ;
 « Relire Jira » relit tout, tout de suite. Les relectures automatiques et les semaines plus anciennes ne demandent à Jira que ce qui manque. Si Jira ne répond pas, la dernière lecture reste affichée avec un avertissement.
@@ -76,8 +76,8 @@ d'Excel, puis la racine de la bibliothèque. En cas d'échec, elle passe seule p
 |---|---|
 | Temps | Lundi à vendredi, 09:00 à 17:00, heure de Paris, hors jours fériés |
 | Attribution | Reconstituée depuis l'historique, de la création à la résolution, réouvertures comprises |
-| Fin de vie | Résolution renseignée, ou statut Done, Fermé, Terminé, Closed ou Canceled |
-| Sélection | Mis à jour dans les 14 jours précédant l'arrêt de la semaine ; exclus si Approuvé, Done, Fermé ou Terminé depuis avant |
+| Fin de vie | Résolution renseignée, ou statut de la catégorie « Terminé » de Jira, sauf Approuvé (ou nommé Done, Fermé, Terminé, Closed ou Canceled) |
+| Sélection | En cours pendant la semaine (catégorie Jira), ou changé dans les 14 jours précédant son arrêt d'après l'historique ; un commentaire ne compte pas. Exclu si Approuvé ou terminé depuis avant |
 | Semaine | Appartient au mois de son lundi |
 | Archivage | Une semaine est archivée s'il ne lui restait aucun temps ouvré à son arrêt ; sinon elle est provisoire et sera actualisée |
 | Correction | Une semaine archivée n'est recalculée que si vous la cochez ; le rapport le mentionne, avec un motif facultatif |

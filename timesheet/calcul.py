@@ -7,9 +7,11 @@ from .jira import historique_tronque, noms_sprints, texte_champ
 
 FENETRE = timedelta(days=14)
 # Exclus de la sélection s'ils y sont depuis avant le seuil des 14 jours.
-STATUTS_EXCLUS = {"approuve", "done", "ferme", "termine"}
-# Fin de vie du ticket, en plus du champ « résolution » (Approuvé n'en fait pas partie).
+APPROUVE = "approuve"
+STATUTS_EXCLUS = {APPROUVE, "done", "ferme", "termine"}
+# Fin de vie du ticket, en plus du champ « résolution » et de la catégorie « Terminé » de Jira (voir termine).
 STATUTS_CLOS = {"done", "ferme", "termine", "closed", "canceled", "cancelled"}
+DORMANT = "En cours, mais aucun changement dans l'historique depuis plus de 14 jours"
 TYPES_EPIC = {"epic", "epopee"}
 FIN = datetime.max
 
@@ -40,10 +42,10 @@ class Ticket:
     anomalies: list
     tronque: bool
 
-    def ouvert(self):
+    def ouvert(self, cats=None):
         """Périodes non résolues, réouvertures comprises."""
         clos = [s for s in self.resolutions if s.id] + \
-               [s for s in self.statuts if normaliser(s.nom) in STATUTS_CLOS]
+               [s for s in self.statuts if termine(s, cats)]
         periodes = [(self.cree, FIN)]
         for c in clos:
             periodes = [(a, b) for d, f in periodes
@@ -132,22 +134,31 @@ def est_epic(brut):
     return normaliser(brut["fields"]["issuetype"]["name"]) in TYPES_EPIC
 
 
-def selectionner(tickets, reference, garder=None):
-    """Tickets retenus et tickets dont la mise à jour historique est incertaine.
+def termine(statut, cats=None):
+    """Statut de fin de vie, par son nom ou sa catégorie « Terminé » dans Jira. Approuvé n'en est jamais un."""
+    nom = normaliser(statut.nom)
+    return nom in STATUTS_CLOS or (cats or {}).get(statut.id) == "done" and nom != APPROUVE
 
-    garder : pour un ticket trop ancien, dit s'il faut le retenir quand même (jamais par défaut).
+
+def selectionner(tickets, debut_semaine, reference, cats=None):
+    """Tickets à compter, et clés de ceux qui ne le sont que parce qu'ils étaient en cours.
+
+    Seul le journal décide, pas la date de mise à jour (un commentaire la change) : le résultat est le même quel que soit
+    le jour du calcul. cats : {identifiant de statut: catégorie Jira}.
     """
-    seuil, retenus, incertains = reference - FENETRE, [], set()
+    seuil, retenus, dormants = reference - FENETRE, [], set()
     for t in tickets:
-        if t.cree >= reference or t.maj < seuil and not (garder and garder(t)):
+        if t.cree >= reference:
             continue
         statut = next((s for s in t.statuts if s.debut <= reference < s.fin), None)
-        if statut and normaliser(statut.nom) in STATUTS_EXCLUS and statut.debut < seuil:
+        if statut and statut.debut < seuil and (normaliser(statut.nom) in STATUTS_EXCLUS or termine(statut, cats)):
             continue
-        if t.maj > reference and not any(seuil <= e <= reference for e in t.evenements):
-            incertains.add(t.cle)
+        if not any(seuil <= e <= reference for e in t.evenements):
+            if not any((cats or {}).get(s.id) == "indeterminate" and s.debut < reference and s.fin > debut_semaine for s in t.statuts):
+                continue
+            dormants.add(t.cle)
         retenus.append(t)
-    return retenus, incertains
+    return retenus, dormants
 
 
 class Exclusions:
@@ -174,17 +185,17 @@ class Exclusions:
                          for n, d in self.regles.values())
 
 
-def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulement=None, garder=None):
+def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulement=None, cats=None):
     """Renvoie (lignes, notes) pour la semaine, bornée à l'instant d'arrêt.
 
-    seulement : identifiants du seul compte à retenir, ou None pour toute l'équipe. garder : voir selectionner.
+    seulement : identifiants du seul compte à retenir, ou None pour toute l'équipe. cats : voir selectionner.
     """
     d, f = debut(lundi), min(arret, debut(lundi + timedelta(7)))
-    retenus, incertains = selectionner(tickets, f, garder)
+    retenus, dormants = selectionner(tickets, d, f, cats)
     lignes, noms = {}, {}
     seul = min(seulement) if seulement else ""  # plusieurs identifiants, mais une seule personne
     for t in retenus:
-        ouvert = _croiser(t.ouvert(), d, f)
+        ouvert = _croiser(t.ouvert(cats), d, f)
         if not ouvert:
             continue
         for s in t.attributions:
@@ -216,7 +227,7 @@ def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulemen
             sans_temps.append(f"{l.ticket.cle} ({l.personne})")
             continue
         t = l.ticket
-        ouvert = _croiser(t.ouvert(), d, f)
+        ouvert = _croiser(t.ouvert(cats), d, f)
         for s in t.statuts:
             p = _croiser(ouvert, s.debut, s.fin)
             if p:
@@ -226,8 +237,8 @@ def calculer_semaine(tickets, lundi, arret, exclusions, presences=None, seulemen
             l.alertes.append("Historique incohérent : " + " ; ".join(t.anomalies))
         if t.tronque:
             l.alertes.append("Historique Jira tronqué, durée non garantie")
-        if t.cle in incertains:
-            l.alertes.append("Mise à jour dans les 14 jours non confirmée par le journal")
+        if t.cle in dormants:
+            l.alertes.append(DORMANT)
         if l.mini != l.maxi:
             l.alertes.append("Demi-journée d'absence dont la moitié n'est pas précisée")
         res.append(l)

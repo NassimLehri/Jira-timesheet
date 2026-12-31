@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app
 import demo
-from timesheet import calcul, coffre, rapport, service, sharepoint
+from timesheet import calcul, coffre, rapport, semaine, service, sharepoint
 from timesheet.calendrier import duree, feries, lire_date_jira, lundis_du_mois, ouvre, temps_ouvre, titre_semaine
 from timesheet.conges import Classeur, ErreurConges, Presences, onglets_periode
 from timesheet.jira import ErreurJira, Jira, noms_sprints
@@ -260,14 +260,39 @@ class Selection(unittest.TestCase):
     def lire(self, **k):
         return calcul.lire_ticket(demo.ticket("DEMO-9", "t", DT(2026, 10, 1), **k), {"epic": None, "sprint": None}, {})
 
+    CATS = {"1": "new", "2": "indeterminate", "3": "indeterminate", "4": "done", "8": "done", "9": "done"}
+
     def test_reconstitution(self):
+        """Le journal décide : un commentaire, avant ou après la semaine, ne change pas le résultat."""
         ref = DT(2026, 12, 14)
-        t = self.lire(maj=DT(2026, 12, 20), qui="a")
-        retenus, incertains = calcul.selectionner([t], ref)
-        self.assertEqual((len(retenus), incertains), (1, {"DEMO-9"}))
-        t = self.lire(maj=DT(2026, 12, 20), qui="a", evenements=[(DT(2026, 12, 10), "status", "In Progress")])
-        self.assertEqual(calcul.selectionner([t], ref)[1], set())
-        self.assertEqual(calcul.selectionner([self.lire(maj=DT(2026, 11, 20))], ref)[0], [])
+
+        def retenir(cats=self.CATS, **k):
+            retenus, dormants = calcul.selectionner([self.lire(qui="a", **k)], DT(2026, 12, 7), ref, cats)
+            return len(retenus), len(dormants)
+        encours = [(DT(2026, 10, 5), "status", "In Progress")]
+        for maj in (None, DT(2026, 12, 10), DT(2026, 12, 20)):
+            self.assertEqual(retenir(maj=maj), (0, 0))  # à faire, sans changement
+            self.assertEqual(retenir(maj=maj, evenements=encours), (1, 1))
+            self.assertEqual(retenir(maj=maj, evenements=encours, cats={}), (0, 0))
+        self.assertEqual(retenir(evenements=[(DT(2026, 12, 10), "status", "In Progress")]), (1, 0))
+        self.assertEqual(retenir(evenements=[(DT(2026, 12, 1), "assignee", "b")]), (1, 0))
+        # Commencé après la semaine : il n'y était pas en cours.
+        self.assertEqual(retenir(evenements=[(DT(2026, 12, 15), "status", "In Progress")]), (0, 0))
+
+    def test_fin_de_vie_par_categorie(self):
+        with mock.patch.dict(demo.STATUTS, {"Résolu": "8", "Approuvé": "9"}):
+            def heures(statut, jour, cats=self.CATS):
+                t = self.lire(qui="a", evenements=[(DT(2026, 12, 2), "status", "In Progress"), (jour, "status", statut)])
+                lignes, _ = calcul.calculer_semaine([t], L, DT(2026, 12, 14), calcul.Exclusions(""), cats=cats)
+                return [l.mini / 3600 for l in lignes]
+            mardi, avant, ancien = DT(2026, 12, 8, 9), DT(2026, 12, 3), DT(2026, 11, 20)
+            self.assertEqual((heures("Résolu", mardi), heures("Résolu", avant)), ([8], []))
+            self.assertEqual(heures("Résolu", avant, {}), [40])  # catégories inconnues : noms seulement
+            self.assertEqual((heures("Done", mardi, {}), heures("Done", mardi)), ([8], [8]))
+            # Approuvé ne termine pas le ticket, même classé « Terminé » ; il l'exclut s'il date de plus de 14 jours.
+            self.assertEqual(heures("Approuvé", mardi), [40])
+            t = self.lire(qui="a", evenements=[(ancien, "status", "Approuvé"), (mardi, "assignee", "b")])
+            self.assertEqual(calcul.selectionner([t], DT(2026, 12, 7), DT(2026, 12, 14), self.CATS)[0], [])
 
     def test_journal_incoherent(self):
         b = demo.ticket("DEMO-9", "t", DT(2026, 12, 1), [(DT(2026, 12, 8, 10), "assignee", "b")], qui="a")
@@ -277,7 +302,7 @@ class Selection(unittest.TestCase):
         self.assertTrue(all("incohérent" in l.alertes[0] for l in lignes))
 
     def test_depart(self):
-        t = self.lire(maj=DT(2026, 12, 9), qui="a")
+        t = self.lire(evenements=[(DT(2026, 12, 9), "status", "In Progress")], qui="a")
         lignes, _ = calcul.calculer_semaine([t], L, DT(2026, 12, 14), calcul.Exclusions("alice martin ; 2026-12-09"))
         self.assertEqual(lignes[0].mini, 16 * 3600)
 
@@ -443,7 +468,7 @@ class Bout_en_bout(unittest.TestCase):
                 self.assertEqual(a.semaine({**q, **ruse})["epics"], moi["epics"])
 
     def test_ticket_en_cours_non_modifie(self):
-        """En cours depuis deux mois sans modification : visible chaque semaine, mais pas dans le rapport."""
+        """En cours depuis deux mois sans modification : compté chaque semaine, dans la vue comme dans le rapport."""
         cree = DT(2026, 10, 1, 9)
         self.serveur.RequestHandlerClass.tickets = [
             demo.ticket("DEMO-20", "En cours", cree, [(DT(2026, 10, 5, 9), "status", "In Progress")], qui="a"),
@@ -461,7 +486,24 @@ class Bout_en_bout(unittest.TestCase):
             self.assertEqual(lire("2026-11-16"), {"DEMO-20": ("40 h", True)})
             self.assertEqual(lire("2026-10-05"), {"DEMO-20": ("40 h", False), "DEMO-21": ("0 h", False), "DEMO-22": ("24 h", False)})
         self.generer(DT(2026, 12, 14, 8), compte=self.jira.moi())
-        self.assertEqual(self.lignes(), {})
+        self.assertEqual(self.lignes(), {("Alice MARTIN", "DEMO-20"): "32 h"})  # absente le mercredi dans le fichier de congés
+        texte = unescape(self.d.html.read_text("utf-8"))
+        self.assertIn(calcul.DORMANT, texte)
+        self.assertIn("Depuis la version 31", texte)
+        self.assertNotIn("Recherche par catégorie", texte)
+        # Jira qui refuse la recherche ou ne donne pas les catégories : le rapport se fait et le signale.
+        vrai = Jira.chercher
+
+        def refuser(client, jql, *a, **k):
+            if "statusCategory" in jql:
+                raise ErreurJira("Erreur Jira 400.")
+            return vrai(client, jql, *a, **k)
+        for panne, message in ((mock.patch.object(Jira, "chercher", refuser), "Recherche par catégorie de statut refusée"),
+                               (mock.patch.object(semaine, "categories", lambda c: {}), "Catégories de statut non fournies")):
+            with panne:
+                res = self.generer(DT(2026, 12, 14, 8), compte=self.jira.moi(), corrections={"2026-12-07": ""})
+            self.assertTrue([l for l in res["limites"] if message in l])
+            self.assertEqual(self.lignes(), {})
 
     def test_ancien_assigne_propose(self):
         """Une personne dont le seul ticket a été réattribué depuis figure dans la liste, comme dans le rapport."""

@@ -1,7 +1,6 @@
 """Vue « Ma semaine » : où sont passés les jours d'une personne. Lecture seule, rien n'est archivé.
 
-Les attributions suivent exactement les règles du rapport (calcul.calculer_semaine), à une exception près : un ticket en cours pendant
-la semaine est montré même si personne ne l'a modifié depuis plus de 14 jours. La vue y ajoute les jours, et distingue le temps où le ticket était en cours dans Jira de celui où il était seulement attribué.
+Les attributions suivent exactement les règles du rapport (calcul.calculer_semaine). La vue y ajoute les jours, et distingue le temps où le ticket était en cours dans Jira de celui où il était seulement attribué.
 """
 from datetime import datetime, time, timedelta
 
@@ -20,10 +19,11 @@ def categories(client):
         return {}
 
 
-def lire(client, projet, champs, seuil, qui="currentUser()", depuis=None):
+def lire(client, projet, champs, seuil, qui="currentUser()", depuis=None, progres=None, manque=None):
     """Tickets du projet modifiés depuis le seuil et attribués, un jour ou l'autre, à la personne (None : tous).
 
     depuis : (ancien seuil, minutes écoulées) d'une lecture précédente ; seul ce qui lui manque est alors demandé.
+    manque() est appelé si Jira refuse de donner les tickets en cours et non modifiés depuis le seuil.
     """
     periode = f'updated >= "{seuil:%Y-%m-%d %H:%M}"'
     if depuis:
@@ -38,7 +38,10 @@ def lire(client, projet, champs, seuil, qui="currentUser()", depuis=None):
     essais = [f"({periode}{oublies}) AND assignee WAS {qui}", f"{periode} AND assignee WAS {qui}"] if qui else [f"({periode}{oublies})"]
     for clause in dict.fromkeys([*essais, periode]):
         try:
-            return client.chercher(base + clause + " ORDER BY key ASC", demandes, historique=True)
+            res = client.chercher(base + clause + " ORDER BY key ASC", demandes, historique=True, progres=progres)
+            if manque and oublies and oublies not in clause:
+                manque()
+            return res
         except ErreurJira as e:
             if "400" not in str(e) or clause == periode:
                 raise
@@ -118,13 +121,7 @@ def vue(client, projet, compte, lundi, maintenant, bruts, complet, champs, cats,
     tickets = [calcul.lire_ticket(b, champs, alias) for b in bruts if not calcul.est_epic(b)]
     ids = {alias.get(i, i) for i in compte["ids"]}
 
-    def en_cours_cette_semaine(t):
-        return any(calcul._croiser([(max(s.debut, a.debut), min(s.fin, a.fin))], debut(lundi), arret)
-                   for s in t.statuts if cats.get(s.id) == "indeterminate" for a in t.attributions if a.id in ids)
-    lignes, notes = calcul.calculer_semaine(tickets, lundi, arret, calcul.Exclusions(exclusions), presences, ids, en_cours_cette_semaine)
-    for l in lignes:
-        if l.ticket.maj < arret - calcul.FENETRE:
-            l.alertes.append("En cours, mais plus modifié dans Jira depuis plus de 14 jours : le rapport du mois ne le compte pas")
+    lignes, notes = calcul.calculer_semaine(tickets, lundi, arret, calcul.Exclusions(exclusions), presences, ids, cats)
     calcul.rattacher_epics(lignes, epics_lus or client, projet, champs)
 
     dates = [lundi + timedelta(i) for i in range(5)]

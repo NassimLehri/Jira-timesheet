@@ -81,7 +81,7 @@ def etat_semaines(d, maintenant):
     return {"semaines": semaines, "html": sh, "origine": origine}
 
 
-def _notes(d, lundi, arret, maintenant, n, exclusions, complet, champs, ancien, motif):
+def _notes(d, lundi, arret, maintenant, n, exclusions, complet, champs, ancien, motif, soucis):
     fin, res = debut(lundi + timedelta(7)), []
     txt = f"Jira lu le {instant_long(maintenant, True)}, heure de Paris."
     if maintenant < fin:
@@ -97,10 +97,13 @@ def _notes(d, lundi, arret, maintenant, n, exclusions, complet, champs, ancien, 
     if d.personne:
         res.append(("Périmètre", f"Uniquement les tickets attribués à {d.personne}, compte Jira connecté."))
     seuil = arret - calcul.FENETRE
-    res.append(("Sélection Jira", f"Projet {d.projet}, tickets et sous-tâches hors Epic, sans filtre de labels, mis à jour depuis le "
-                f"{instant_long(seuil, True)} ; exclus s’ils sont Approuvé, Done, Fermé ou Terminé depuis avant ce seuil. "
-                f"{n['candidats']} tickets candidats."
+    res.append(("Sélection Jira", f"Projet {d.projet}, tickets et sous-tâches hors Epic, sans filtre de labels, dont l’historique montre un "
+                f"changement depuis le {instant_long(seuil, True)}, ou en cours pendant la semaine ; exclus s’ils sont Approuvés ou terminés depuis "
+                f"avant ce seuil. {n['candidats']} tickets candidats."
                 + ("" if complet else " ⚠ Jira a renvoyé moins de tickets qu’annoncé : extraction incomplète.")))
+    res.append(("Règles de calcul", "Depuis la version 31 : un ticket en cours est compté même sans changement depuis 14 jours, et tout statut de "
+                "la catégorie « Terminé » de Jira, sauf Approuvé, met fin au ticket. Les semaines sans cette mention suivent les règles précédentes : "
+                "à comparer avec prudence." + "".join(f" ⚠ {s}." for s in soucis)))
     p = d.presences
     if p:
         maj = p.classeur.modifie
@@ -171,23 +174,26 @@ def generer(d, client, maintenant, progres=lambda texte: None):
     champs = client.champs()
     # Marge d'un jour : Jira interprète la date dans le fuseau du profil ; le tri exact est fait ensuite.
     seuil = min(a for _, a, _, _ in a_calculer) - calcul.FENETRE - timedelta(1)
-    bruts, complet = client.chercher(
-        f'project = "{d.projet}" AND updated >= "{seuil:%Y-%m-%d %H:%M}" ORDER BY key ASC',
-        ["summary", "issuetype", "created", "updated", "status", "resolution", "assignee", "parent",
-         *filter(None, (champs["epic"], champs["sprint"]))],
-        historique=True, progres=lambda n, t: progres(f"Lecture des tickets et historiques : {n} / {t}"))
+    cats, soucis = semaines.categories(client), []
+    if not cats:
+        soucis.append("Catégories de statut non fournies par Jira : tickets en cours sans changement récent non comptés, fin de vie "
+                      "reconnue aux seuls noms Done, Fermé, Terminé, Closed et Canceled")
+    bruts, complet = semaines.lire(
+        client, d.projet, champs, seuil, None, progres=lambda n, t: progres(f"Lecture des tickets et historiques : {n} / {t}"),
+        manque=lambda: soucis.append("Recherche par catégorie de statut refusée par Jira : des tickets en cours sans changement récent "
+                                     "peuvent manquer"))
     alias = calcul.alias_personnes(bruts)
     tickets = [calcul.lire_ticket(b, champs, alias) for b in bruts if not calcul.est_epic(b)]
 
     progres("Calcul des semaines…")
     resultats = [(l, a, anc, mot, *calcul.calculer_semaine(tickets, l, a, exclusions, d.presences,
-                                            {alias.get(i, i) for i in d.compte["ids"]} if d.compte else None))
+                                            {alias.get(i, i) for i in d.compte["ids"]} if d.compte else None, cats))
                  for l, a, anc, mot in a_calculer]
     progres("Lecture des Epics…")
     nouvelles, limites = [], []
     for l, arret, ancien, motif, lignes, n in resultats:
         calcul.rattacher_epics(lignes, client, d.projet, champs)
-        notes = _notes(d, l, arret, maintenant, n, exclusions, complet, champs, ancien, motif)
+        notes = _notes(d, l, arret, maintenant, n, exclusions, complet, champs, ancien, motif, soucis)
         nouvelles.append(rapport.rendre_semaine(l, arret, lignes, notes, client.url))
         semaine = f"Semaine du {l:%d/%m}"
         limites += [f"{semaine} — {t} : {x}" for t, x in notes if "⚠" in x or t == "Sans temps ouvré"]
