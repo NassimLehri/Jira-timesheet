@@ -126,4 +126,6 @@ Un rapport Markdown d'une version antérieure y est déplacé.
 - **Redirection vers une page de connexion** : vérifiez le VPN et l'adresse exacte de Jira.
 
 Tests : `python -m unittest discover tests`. Ils sont lancés sous Windows et Linux à chaque publication (onglet Actions du dépôt), avec un
-Jira fictif. Excel et SharePoint n'y sont pas disponibles : la lecture réelle du classeur par Excel n'est pas testée.
+Jira fictif. Les écrans sont essayés dans un vrai navigateur (Edge sous Windows) ; pour le faire sur votre
+poste, installez d'abord Playwright (`python -m pip install playwright`), dont l'application elle-même n'a pas besoin.
+Excel et SharePoint n'y sont pas disponibles : la lecture réelle du classeur par Excel n'est pas testée.
