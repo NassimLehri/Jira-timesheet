@@ -798,8 +798,11 @@ class Bout_en_bout(unittest.TestCase):
                              (url, "DEMO", "https://e.sharepoint.com/a%20b.xlsm?x=1", "Equipe A", {"absent": "C a rtt"}, "sharepoint_excel", True))
             self.assertNotIn(demo.JETON, ini.read_text("utf-8-sig") + config.read_text("utf-8"))
             self.assertTrue(a.connexion({"url": url, "jeton": ""})["memorise"])
-            # Modifié pendant que l'application tourne : repris au rechargement, pas écrasé.
+            # Modifié pendant que l'application tourne : repris au rechargement, pas écrasé, même à une date identique
+            # (l'horloge des fichiers de Windows avance par pas de 15 ms).
+            date = ini.stat().st_mtime_ns
             ini.write_text(ini.read_text("utf-8-sig").replace("projet = DEMO", "projet = AUTRE"), "utf-8-sig")
+            os.utime(ini, ns=(date, date))
             a._retenir(annee="2027")
             self.assertEqual((a.config["projet"], a.config["annee"]), ("AUTRE", "2027"))
             # Illisible : signalé, laissé tel quel, réglages précédents conservés.

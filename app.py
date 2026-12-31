@@ -102,6 +102,7 @@ class Application:
 
     @staticmethod
     def _date(fichier):
+        """Date, taille et numéro : deux écritures très proches peuvent porter la même date sous Windows."""
         try:
             s = fichier.stat()
             return s.st_mtime_ns, s.st_size, s.st_ino
@@ -139,7 +140,7 @@ class Application:
         if not self.alerte_reglages:  # un fichier que la personne est en train de corriger n'est pas écrasé
             ini = CONFIG.with_name(REGLAGES)
             reglages.ecrire(ini, {**self.config, **self.config["legende"]})
-            self.date_reglages = ini.stat().st_mtime_ns
+            self.date_reglages = self._date(ini)
             self.config["empreintes"] = self._empreintes(self.config)
             interne = {k: v for k, v in self.config.items() if k not in DANS_REGLAGES}
             if self.config["prefixe_onglets"] or self.config["onglets_fixes"]:
@@ -161,9 +162,8 @@ class Application:
 
     def _relire_ini(self):
         ini = CONFIG.with_name(REGLAGES)
-        try:
-            date = ini.stat().st_mtime_ns
-        except OSError:
+        date = self._date(ini)
+        if date is None:
             self.alerte_reglages = ""
             try:
                 self._ecrire()
