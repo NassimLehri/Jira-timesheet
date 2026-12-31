@@ -1,5 +1,6 @@
 """Lancement : python -m unittest discover tests   (données entièrement fictives)"""
 import json
+import os
 import re
 import sys
 import tempfile
